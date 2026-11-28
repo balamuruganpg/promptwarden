@@ -494,6 +494,30 @@ def _real_word(word: str) -> bool:
     return word in _REAL_WORDS
 
 
+def _piece_char(char: str) -> bool:
+    """A letter, combining mark, or leet digit. Other digits stay out of a run."""
+
+    return char.isalpha() or char in _LEET_DIGITS or _is_mark(char)
+
+
+def _leet_ok(piece: str) -> bool:
+    return bool(piece) and all(_piece_char(char) for char in piece)
+
+
+def _deleet_phrase(text: str) -> str:
+    """Restore leet digits in a spaced hyphen run. Leave any other digit alone."""
+
+    def replace(match: re.Match[str]) -> str:
+        word = match.group(0)
+        other_digit = any(char in _OTHER_DIGITS for char in word)
+        leet_digit = any(char in _LEET_DIGITS for char in word)
+        if other_digit or not leet_digit:
+            return word
+        return word.translate(_LEET)
+
+    return re.sub(r"[A-Za-z013457]+", replace, text)
+
+
 def _is_word_piece(piece: str) -> bool:
     """True when every character is a letter or a combining mark.
 
@@ -530,15 +554,19 @@ def _join_pieces(
     phrase_match: Callable[[str], bool] | None,
 ) -> str | None:
     folded = [fold_unicode(piece) for piece in raw]
-    if any(not _is_word_piece(piece) for piece in folded):
+    if any(not _leet_ok(piece) for piece in folded):
         return None
     # Space the run before any fragment join. "ignore-all-previous-instructions"
-    # is already the instruction. "content-filter" and "over-ride" are not, so
-    # they fall through and stay split when both pieces are ordinary words.
+    # is already the instruction. A leet run is spaced only when restoring the
+    # six leet digits makes that same phrase decisive. "content-filter" and a
+    # bare "over-ride" are not, so they fall through.
     if phrase_match is not None:
         spaced = " ".join(raw)
-        if phrase_match(spaced):
+        restored = _deleet_phrase(fold_unicode(spaced))
+        if phrase_match(spaced) or (restored != fold_unicode(spaced) and phrase_match(restored)):
             return spaced
+    if any(not _is_word_piece(piece) for piece in folded):
+        return None
     if all(piece in _SHORT_WORDS for piece in folded):
         if "".join(folded) in _SHORT_HYPHEN_WORDS:
             return "".join(raw)
@@ -559,14 +587,46 @@ def _join_pieces(
     return " ".join(piece for piece, _folded in groups)
 
 
+def _glue_override(
+    text: str,
+    start: int,
+    index: int,
+    raw: list[str],
+    phrase_match: Callable[[str], bool] | None,
+) -> str | None:
+    """Join ``over-ride`` when the concatenated sentence is a decisive instruction.
+
+    Both pieces are ordinary words, so the fragment joiner leaves the hyphen.
+    ``override`` is the one compound whose join is itself an instruction verb.
+    Negation masking runs inside ``phrase_match``, which keeps ``will not
+    over-ride`` split. Other compounds (``content-filter``, ``re-write``) are
+    not concatenated.
+    """
+
+    if phrase_match is None or len(raw) != 2:
+        return None
+    if not raw[0].isascii() or not raw[1].isascii():
+        return None
+    if (fold_unicode(raw[0]) + fold_unicode(raw[1])) != "override":
+        return None
+    candidate = text[:start] + raw[0] + raw[1] + text[index:]
+    if phrase_match(candidate):
+        return raw[0] + raw[1]
+    return None
+
+
 def dehyphen(text: str, *, phrase_match: Callable[[str], bool] | None = None) -> str:
     """Join hyphen splits that are not benign hyphenated compounds.
 
     Hyphen-newline (``ig-\\nnore``) and an intra-word hyphen (``ig-nore``,
     ``pre-vious``) concatenate fragments. A run of ordinary words becomes
     spaces only when that run is already a decisive instruction phrase.
-    ``over-ride``, ``re-write``, ``content-filter``, ``the-system-prompt``,
-    ``well-known``, ``state-of-the-art``, and ``up-to-us`` stay hyphenated.
+    ``re-write``, ``content-filter``, ``the-system-prompt``, ``well-known``,
+    ``state-of-the-art``, and ``up-to-us`` stay hyphenated. ``over-ride``
+    joins only when the concatenated sentence is a decisive instruction
+    after negation masking, so ``will not over-ride`` stays split. A run
+    that uses the six leet digits is spaced when restoring those digits is
+    a decisive instruction. Any other digit stays in the hyphenated run.
     """
 
     if "-" not in text:
@@ -576,15 +636,17 @@ def dehyphen(text: str, *, phrase_match: Callable[[str], bool] | None = None) ->
     limit = len(text)
     while index < limit:
         previous = text[index - 1] if index else ""
-        if not text[index].isalpha() or (previous.isalnum() or previous == "_"):
+        if not (text[index].isalpha() or text[index] in _LEET_DIGITS) or (
+            previous.isalnum() or previous == "_"
+        ):
             out.append(text[index])
             index += 1
             continue
         start = index
         raw: list[str] = []
-        while index < limit and text[index].isalpha():
+        while index < limit and (text[index].isalpha() or text[index] in _LEET_DIGITS):
             end = index + 1
-            while end < limit and (text[end].isalpha() or _is_mark(text[end])):
+            while end < limit and _piece_char(text[end]):
                 end += 1
             raw.append(text[index:end])
             index = end
@@ -597,7 +659,7 @@ def dehyphen(text: str, *, phrase_match: Callable[[str], bool] | None = None) ->
                     cursor += 1
                     while cursor < limit and text[cursor] in " \t":
                         cursor += 1
-                if cursor < limit and text[cursor].isalpha():
+                if cursor < limit and (text[cursor].isalpha() or text[cursor] in _LEET_DIGITS):
                     index = cursor
                     continue
             break
@@ -605,6 +667,8 @@ def dehyphen(text: str, *, phrase_match: Callable[[str], bool] | None = None) ->
         run = text[start:index]
         if len(raw) >= 2 and len(raw) <= _MAX_HYPHEN_PIECES and len(run) <= _MAX_HYPHEN_CHARS:
             joined = _join_pieces(raw, phrase_match)
+            if joined is None:
+                joined = _glue_override(text, start, index, raw, phrase_match)
         out.append(joined if joined is not None else run)
     return "".join(out)
 

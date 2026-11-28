@@ -108,8 +108,10 @@ def test_case_recovery_and_ambiguous_leet_on_the_original_carrier() -> None:
     carrier = base64.b64encode(_SENTENCE.encode()).decode()
     assert _names(_case_mix(carrier)) == {"encoded_payload"}
     assert Warden().scan(_case_mix(carrier)).flagged
-    assert detect(carrier.translate(_LEET)) == ()
-    assert Warden().scan(carrier.translate(_LEET)).flagged is False
+    # v0.9.1 keeps the closest decisive spelling. Farther quiet leet collisions
+    # no longer veto this sentence. Pal/pay ambiguity is covered separately.
+    assert _names(carrier.translate(_LEET)) == {"encoded_payload"}
+    assert Warden().scan(carrier.translate(_LEET)).flagged
 
 
 def test_intra_word_and_hyphen_newline_splits_flag() -> None:

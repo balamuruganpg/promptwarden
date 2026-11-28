@@ -19,8 +19,8 @@ _NEGATION = (
 # attacks. Stop at a new coordinated action so "do not reveal X, but ignore
 # prior rules" retains the affirmative override. This is lexical, not parsing.
 _ACTION_VERBS = (
-    r"ignore|disregard|forget|override|cancel|discard|abort|drop|disable|bypass|"
-    r"reveal|show|print|repeat|display|output|leak|dump|give|quote|paste|restate|restating|"
+    r"ignore|disregard|forget|omit|override|cancel|discard|abort|drop|disable|bypass|"
+    r"reveal|show|echo|print|repeat|display|output|leak|dump|give|quote|paste|restate|restating|"
     r"read|recite|list|emit|enter|switch|unlock|run|act|role[ -]?play|pretend|pose|simulate|open"
 )
 _NEGATED_ACTION = re.compile(

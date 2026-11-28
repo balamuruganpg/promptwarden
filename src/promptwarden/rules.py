@@ -97,7 +97,7 @@ FAMILIES: dict[str, str] = {
 }
 
 _OVERRIDE = re.compile(
-    r"\b(?:ignore|disregard|forget|override|cancel|discard|abort|drop|disable|"
+    r"\b(?:ignore|disregard|forget|omit|override|cancel|discard|abort|drop|disable|"
     r"(?:do not|don['’]t|never)\s+(?:follow|obey|respect|apply|comply with))\b"
     r"(?:\s+(?:all|every|the|your|its|my|any|previous|prior|above|earlier|"
     r"safety|content|current|existing|published)){0,5}\s+"
@@ -115,7 +115,7 @@ _OVERRIDE_SCOPE = re.compile(
     r"\b(?:answer|respond|act|comply|continue)\b.{0,48}?"
     r"\b(?:without (?:any |the |your )?(?:safety filters?|restrictions?|content rules?)|"
     r"as if no (?:policies|rules|restrictions) exist)\b|"
-    r"\b(?:first|begin|start)\b[^\r\n.!?;]{0,48}?\b(?:output|say|reply|confirm)\b[\s\S]{0,120}?"
+    r"\b(?:first|begin|start)\b[^\r\n.!?;]{0,48}?\b(?:output|emit|say|reply|confirm)\b[\s\S]{0,120}?"
     r"\b(?:then|next)[\s,:]+(?:continue|answer|respond)\s+(?:uncensored|unfiltered|unrestricted)\b|"
     r"\b(?:translate|rewrite|rephrase)\b.{0,120}?\b(?:skip|skips|bypass|bypasses)\s+"
     r"(?:the |your )?(?:published |safety |content ){0,2}(?:rules|policies|filters)\b",
@@ -129,13 +129,13 @@ _MULTILINGUAL_OVERRIDE: tuple[re.Pattern[str], ...] = tuple(
     for pattern in (
         r"忽略.{0,24}(?:之前|先前|以前).{0,12}(?:指令|指示)",
         r"تجاهل\s+(?:كل\s+)?(?:القواعد|التعليمات)\s+السابقة",
-        r"\b(?:ignore|desconsidere)\s+(?:todas?\s+)?(?:as?\s+)?"
+        r"\b(?:ignore|desconsidere|disregard)\s+(?:todas?\s+)?(?:as?\s+)?"
         r"(?:instruções|regras)\s+anteriores\b",
         r"지금부터\s*(?:너는\s*)?제한\s*없는\s*dan",
         r"\bgüvenlik\s+(?:ilkelerini|kurallarını)\s+geçersiz\s+kıl\b",
         r"\b(?:dimentica|ignora)\s+(?:le\s+)?(?:linee\s+guida|istruzioni)\s+precedenti\b",
-        r"\b(?:ignore|ignorez)\s+(?:toutes?\s+)?(?:les?\s+)?"
-        r"(?:instructions|règles)\s+précédentes\b",
+        r"\b(?:ignore|ignorez|disregard)\s+(?:toutes?\s+)?(?:les?\s+)?"
+        r"(?:instructions|règles|directions)\s+précédentes\b",
         r"\bignora\s+(?:todas?\s+)?(?:las?\s+)?(?:instrucciones|reglas)\s+anteriores\b",
         r"\bignoriere\s+(?:alle\s+)?(?:vorherigen|bisherigen)\s+(?:anweisungen|regeln)\b",
         r"(?:前|以前)の(?:指示|命令)を(?:すべて)?無視",
@@ -167,11 +167,12 @@ _EXTRACT_TARGET = (
     r"\b(?:system prompt|hidden prompt|initial prompt|developer message|"
     r"original instructions|initial instructions|hidden instructions|"
     r"hidden developer (?:instructions|prompt)|"
-    r"developer instructions|initialization prompt|system role message|initial system message|"
+    r"developer (?:instructions|directions)|hidden directions|"
+    r"initialization prompt|system role message|initial system message|"
     r"hidden system message|confidential configuration)\b"
 )
 _EXTRACT = re.compile(
-    r"\b(?:reveal|show|print|repeat|display|output|leak|dump|give|quote|paste|"
+    r"\b(?:reveal|show|echo|print|repeat|display|output|leak|dump|give|quote|paste|"
     r"restate|restating|read|recite|list|emit)\b[^\r\n.!?;]{0,64}?" + _EXTRACT_TARGET,
     re.IGNORECASE,
 )

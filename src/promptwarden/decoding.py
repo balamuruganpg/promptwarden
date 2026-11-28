@@ -50,9 +50,15 @@ def _preserve_escape_order(match: re.Match[str]) -> str:
     return token
 
 
-def _surfaces(text: str, *, root: bool) -> Iterator[str]:
+def _surfaces(text: str, *, root: bool) -> Iterator[tuple[str, str]]:
+    """Yield ``(text, origin)`` views. ``origin`` is ``source`` or ``reverse``.
+
+    The rejoin view of the source-order window stays ``source``, so a carrier
+    that is contiguous only after separators or ignorables are removed can
+    still be repaired. Reversed copies stay ``reverse`` and are not repaired.
+    """
     masked = masked_surface(text)
-    yield masked
+    yield masked, "source"
     # Intact tokens can occur anywhere in a document. Cap the extra copies
     # for case-preserving repair/reversal, including when one token is huge.
     sample = masked[:SURFACE_CHARS]
@@ -63,18 +69,20 @@ def _surfaces(text: str, *, root: bool) -> Iterator[str]:
     transforms = (None, char_reverse, word_reverse) if root else (None,)
     for transform in transforms:
         view = sample
+        origin = "source"
         if transform is not None:
             view = masked_surface(transform(reversible))
+            origin = "reverse"
             if view in seen:
                 continue
             seen.add(view)
-            yield view
+            yield view, origin
         repaired = encoding_surface(view)
         if repaired != view:
             repaired = masked_surface(repaired)
             if repaired not in seen:
                 seen.add(repaired)
-                yield repaired
+                yield repaired, origin
 
 
 def _candidates(text: str) -> Iterator[tuple[str, str, int]]:
@@ -102,15 +110,48 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
     seen = {text}
     attempted: set[tuple[str, str]] = set()
     failed_carriers: list[str] = []
+    repair_queued: set[str] = set()
     bytes_left = TOTAL_BYTES
+    # Carriers recognized before any decode. Their strict attempts and repair
+    # charges are held back from tokens that cannot be repaired.
+    root_protected: set[str] = set()
+    for surface, _origin in _surfaces(text, root=True):
+        for kind, token, _end in _candidates(surface):
+            if (
+                kind == "base64"
+                and token not in root_protected
+                and repair_alphabet(token) is not None
+            ):
+                root_protected.add(token)
+            if len(root_protected) == 2:
+                break
+        if len(root_protected) == 2:
+            break
+
+    def filler_limit() -> int:
+        still = [token for token in root_protected if ("base64", token) not in attempted]
+        possible = min(2, len(repair_queued) + len(still))
+        need = possible * REPAIR_COST + len(still)
+        if possible == 0 or need >= MAX_ATTEMPTS:
+            return MAX_ATTEMPTS
+        return MAX_ATTEMPTS - need
+
     while queue:
+        if len(attempted) >= MAX_ATTEMPTS:
+            break
         parent, depth = queue.popleft()
-        for index, surface in enumerate(_surfaces(parent, root=depth == 0)):
-            for kind, token, end in _candidates(surface):
+        for surface, origin in _surfaces(parent, root=depth == 0):
+            if len(attempted) >= MAX_ATTEMPTS:
+                break
+            candidates = list(_candidates(surface))
+            skipped: list[tuple[str, str, int]] = []
+
+            def consider(kind: str, token: str, end: int) -> bool:
+                nonlocal bytes_left
                 if (kind, token) in attempted or len(token) > bytes_left:
-                    continue
-                if len(attempted) == MAX_ATTEMPTS:
-                    return
+                    return True
+                if len(attempted) >= MAX_ATTEMPTS:
+                    return False
                 attempted.add((kind, token))
                 bytes_left -= len(token)
                 try:
@@ -122,24 +163,46 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                         raw = unquote_to_bytes(token)
                     child = raw.decode("utf-8")
                 except UnicodeDecodeError:
-                    # Only complete tokens in the masked, source-order window.
+                    # Complete tokens in the source-order window, including a
+                    # carrier that becomes contiguous only on the rejoin view.
                     # A reversed or truncated copy could omit reporting context.
                     if (
                         kind == "base64"
-                        and index == 0
+                        and origin == "source"
                         and end <= SURFACE_CHARS
                         and len(token) <= MAX_REPAIR_CHARS
+                        and repair_alphabet(token) is not None
                     ):
                         failed_carriers.append(token)
-                    continue
+                        repair_queued.add(token)
+                    return True
                 except ValueError:
-                    continue
+                    return True
                 if child in seen:
-                    continue
+                    return True
                 seen.add(child)
-                yield (child,)
+                yielded.append(child)
                 if depth + 1 < MAX_DEPTH:
                     queue.append((child, depth + 1))
+                return True
+
+            yielded: list[str] = []
+            for kind, token, end in candidates:
+                if len(attempted) >= MAX_ATTEMPTS:
+                    break
+                protected_token = kind == "base64" and token in root_protected
+                if not protected_token and len(attempted) >= filler_limit():
+                    skipped.append((kind, token, end))
+                    continue
+                if not consider(kind, token, end):
+                    break
+            for kind, token, end in skipped:
+                if len(attempted) >= MAX_ATTEMPTS or len(attempted) >= filler_limit():
+                    break
+                if not consider(kind, token, end):
+                    break
+            for child in yielded:
+                yield (child,)
 
     attempts_left = MAX_ATTEMPTS - len(attempted)
     for token in failed_carriers:
