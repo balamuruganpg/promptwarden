@@ -264,7 +264,7 @@ def _collect(token: str, alphabet: dict[str, tuple[int, ...]]) -> tuple[str, ...
         chunks = _quantum(symbols[start : start + 4], alphabet, start == 0, limit, overflow)
         if not chunks:
             if overflow and quanta:
-                return _evaluate(quanta, observed[: start], complete=False)
+                return _evaluate(quanta, observed[:start], complete=False)
             return ()
         quanta.append(chunks)
         count *= len(chunks)
