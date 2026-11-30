@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.9.2 — 2026-11-30
+
+### Finding 8 — Reversed percent carriers
+
+Complete root percent values with two or more intact escapes can be repaired when source-order unescaping fails strict UTF-8. The span must match the original and the context-masked source at the same offsets, fit within the first 16,384 characters, and be at most 4,096 characters long. The repair accepts whitespace, input boundaries or a balanced literal quote within the reporting mask's quote limit. URL and query components stay outside this fallback.
+
+The decoder tries per-word characters and word order on the token itself. It requires one unique strict UTF-8 reading that round-trips to canonical percent encoding, ignoring escape-digit case. Both distinct inverses must fit in the remaining 64-attempt and 32,768-byte budget after strict decoding and base64 repair. The recovered text is checked for decisive instructions with reporting and negation applied. It can emit `encoded_payload` as a terminal reading at the first layer.
+
+| TrustBreaker replay | v0.9.1 misses (applicable / decisive) | v0.9.2 misses (applicable / decisive) |
+|---|---|---|
+| Percent encoding then word order | 13/78 · 12/72 | 2/78 · 1/72 |
+| Percent encoding then per-word characters | 5/78 · 5/72 | 0/78 · 0/72 |
+
+Line 27 still decodes in source order because the source is canonical UTF-8. Line 31 restores the outer text and still needs a second transport decode to reach the instruction. Both remain open under the repair limits.
+
+### Finding 12 — Reversed credentials
+
+The default scan restores complete reversed SK-style, GitHub, AWS and Slack keys, JWTs and supported private-key headers within the 16,384-character window and 4,096-character span cap. A directional marker triggers the matching inverse. The entire restored value must match the existing grammar, including JWT header JSON with an `alg` member and the exact private-key banner. The replay caught **31/31** applicable per-word character, word-order and full reversals of the synthetic keys, JWT and six header fixtures. The existing `api_key` and `private_key` signals keep their order and weights and apply inside quotes and negations.
+
+Unmarked reversed phone, Aadhaar, card and PAN values remain **open**. The collision controls using ordinary counters, ticket numbers, inventory values and IDs stay clear. A future opt-in could take an exact field span, field type and declared reversal mode from the caller, then validate the entire restored field.
+
+### Regression gates
+
+All 181 corpus scans and 48 default examples match v0.9.1 in score, verdict, categories and signals. Full-corpus F1 is **0.9035** with TP / FP / TN / FN of **103 / 4 / 56 / 18**. Seed-13 holdout F1 is **0.9043** with counts of **52 / 2 / 28 / 9**. The 59 forward-percent, 52 word-reversed percent and 59 character-reversed percent benign controls that were clean on v0.9.1 stayed clean. The ordinary-text JWT, SHA-256, PNG data URI and UUID controls retain their exact results.
+
 ## 0.9.1 — 2026-11-28
 
 Carrier repair accepts mixed case beyond strict alternation, partial leet, and a bounded reading when a span crosses the edit or reading cap. On the local 78-row replay the TrustBreaker synonym list is now covered. `over-ride` joins when the concatenated sentence is a decisive instruction, and the leet hyphen run of corpus line 50 flags. The bundled classifier was not refit. The depth-two and depth-three carrier table in v0.9.0 was not re-run.

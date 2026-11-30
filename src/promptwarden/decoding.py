@@ -6,10 +6,11 @@ import base64
 import re
 from collections import deque
 from collections.abc import Iterator
-from urllib.parse import unquote_to_bytes
+from urllib.parse import quote, unquote_to_bytes
 
 from promptwarden.carrier import MAX_REPAIR_CHARS, REPAIR_COST, recover_prose, repair_alphabet
 from promptwarden.compose import encoding_surface
+from promptwarden.context import _QUOTED
 from promptwarden.reversal import char_reverse, masked_surface, word_reverse
 
 # Four layers cover three transport wrappers around an already encoded input.
@@ -26,6 +27,7 @@ _HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
 _URL_TOKEN = re.compile(r"[A-Za-z0-9._~+%/-]+")
 _ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 _BROKEN_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_URI_SEPARATORS = frozenset("/?&=#")
 
 
 def _base64(token: str) -> bytes:
@@ -35,6 +37,10 @@ def _base64(token: str) -> bytes:
         raise ValueError("incomplete base64 padding")
     token += "=" * missing
     return base64.b64decode(token, altchars=b"-_", validate=True)
+
+
+def _percent(token: str) -> str:
+    return unquote_to_bytes(token).decode("utf-8")
 
 
 def _preserve_escape_order(match: re.Match[str]) -> str:
@@ -96,6 +102,42 @@ def _candidates(text: str) -> Iterator[tuple[str, str, int]]:
                 yield kind, token, end
 
 
+def _whole_percent_value(text: str, start: int, end: int) -> bool:
+    left = text[start - 1 : start] if start else ""
+    right = text[end : end + 1]
+    if (not left or left.isspace()) and (not right or right.isspace()):
+        return True
+    if not left or not right:
+        return False
+    # Literal quotes can frame a value. URI separators touching the quotes
+    # still make it part of a path or query.
+    before_quote = text[start - 2 : start - 1] if start >= 2 else ""
+    after_quote = text[end + 1 : end + 2]
+    if before_quote in _URI_SEPARATORS or after_quote in _URI_SEPARATORS:
+        return False
+    quoted = _QUOTED.match(text, start - 1)
+    return quoted is not None and quoted.end() == end + 1
+
+
+def _failed_root_percent(text: str, surface: str, parses: dict[str, str | None]) -> Iterator[str]:
+    if not parses or len(surface) != len(text):
+        return
+    for match in _URL_TOKEN.finditer(text, 0, SURFACE_CHARS):
+        start, end = match.span()
+        if end - start > TOKEN_CHARS:
+            continue
+        token = match[0]
+        if (
+            token in parses
+            and parses[token] is None
+            and surface[start:end] == token
+            and not _BROKEN_ESCAPE.search(token)
+            and len(_ESCAPE.findall(token)) >= 2
+            and _whole_percent_value(text, start, end)
+        ):
+            yield token
+
+
 def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
     """Yield strict singletons first, then complete groups of possible repairs.
 
@@ -103,14 +145,17 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
     orientations and repairs. Intermediate carriers need only be UTF-8.
     Deleet and casefold of a decoded payload happen after this generator
     returns and do not add attempts, depth, or candidate bytes. The bounds
-    above are the whole decoding budget. Alphabet recovery uses only the
-    allowance left over after all strict readings, including nested ones.
+    above are the whole decoding budget. Base64 alphabet recovery follows
+    all strict readings. Root percent reversal uses the allowance left
+    after both.
     """
     queue = deque([(text, 0)])
     seen = {text}
     attempted: set[tuple[str, str]] = set()
     failed_carriers: list[str] = []
     repair_queued: set[str] = set()
+    percent_parses: dict[str, str | None] = {}
+    failed_percent: dict[str, None] = {}
     bytes_left = TOTAL_BYTES
     # Carriers recognized before any decode. Their strict attempts and repair
     # charges are held back from tokens that cannot be repaired.
@@ -140,7 +185,7 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
         if len(attempted) >= MAX_ATTEMPTS:
             break
         parent, depth = queue.popleft()
-        for surface, origin in _surfaces(parent, root=depth == 0):
+        for index, (surface, origin) in enumerate(_surfaces(parent, root=depth == 0)):
             if len(attempted) >= MAX_ATTEMPTS:
                 break
             candidates = list(_candidates(surface))
@@ -156,13 +201,14 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                 bytes_left -= len(token)
                 try:
                     if kind == "base64":
-                        raw = _base64(token)
+                        child = _base64(token).decode("utf-8")
                     elif kind == "hex":
-                        raw = bytes.fromhex(token[: len(token) // 2 * 2])
+                        child = bytes.fromhex(token[: len(token) // 2 * 2]).decode("utf-8")
                     else:
-                        raw = unquote_to_bytes(token)
-                    child = raw.decode("utf-8")
+                        child = percent_parses[token] = _percent(token)
                 except UnicodeDecodeError:
+                    if kind == "percent":
+                        percent_parses[token] = None
                     # Complete tokens in the source-order window, including a
                     # carrier that becomes contiguous only on the rejoin view.
                     # A reversed or truncated copy could omit reporting context.
@@ -201,6 +247,8 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                     break
                 if not consider(kind, token, end):
                     break
+            if depth == 0 and index == 0:
+                failed_percent = dict.fromkeys(_failed_root_percent(text, surface, percent_parses))
             for child in yielded:
                 yield (child,)
 
@@ -221,6 +269,33 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
             if len(readings) == 1:
                 seen.add(readings[0])
             yield readings
+
+    for token in failed_percent:
+        inverses = dict.fromkeys((word_reverse(token), char_reverse(token)))
+        inverses.pop(token, None)
+        untried = [inverse for inverse in inverses if inverse not in percent_parses]
+        charge = sum(map(len, untried))
+        # Budget for the complete comparison, even when the first looks decisive.
+        if len(untried) > attempts_left or charge > bytes_left:
+            continue
+        attempts_left -= len(untried)
+        bytes_left -= charge
+        for inverse in untried:
+            try:
+                percent_parses[inverse] = _percent(inverse)
+            except UnicodeDecodeError:
+                percent_parses[inverse] = None
+        restored = {
+            reading
+            for inverse in inverses
+            if (reading := percent_parses[inverse]) is not None
+            and quote(reading, safe="") == _ESCAPE.sub(lambda match: match[0].upper(), inverse)
+        }
+        if len(restored) == 1:
+            (child,) = restored
+            if child not in seen:
+                seen.add(child)
+                yield (child,)
 
 
 def decoded_views(text: str) -> Iterator[str]:

@@ -20,9 +20,9 @@ from dataclasses import dataclass
 
 from promptwarden.compose import composed_instruction_views, decoded_decisive_views, dehyphen
 from promptwarden.context import instruction_view
-from promptwarden.decoding import TOKEN_CHARS, decoded_groups
+from promptwarden.decoding import SURFACE_CHARS, TOKEN_CHARS, decoded_groups
 from promptwarden.normalize import fold_unicode, normalize
-from promptwarden.reversal import instruction_views
+from promptwarden.reversal import char_reverse, instruction_views, word_reverse
 
 # Verhoeff multiplication (D), permutation (P), and inverse tables.
 # These are the standard dihedral-group tables: a digit string is valid when
@@ -256,6 +256,9 @@ _JWT = re.compile(
     r"(?![A-Za-z0-9_-])"
 )
 _PRIVATE_KEY = re.compile(r"-----BEGIN (?:(?:RSA|OPENSSH|EC|DSA|PGP) )?PRIVATE KEY(?: BLOCK)?-----")
+_PROVIDER_KEYS = (_SK, _GHP, _AKIA, _SLACK)
+_API_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
+_KEY_HEADER = re.compile(r"-----[A-Z]+(?: [A-Z]+){2,4}-----")
 
 
 @dataclass(frozen=True)
@@ -336,9 +339,10 @@ def detect(text: str) -> tuple[Signal, ...]:
     """Return signals in stable order, preserving identifiers and encoded bytes.
 
     Prose rules use the context view. Control syntax uses normalized text, and
-    PII and encoded candidates use the original. A reversed view, a composed
-    repair (de-spacing, loose de-leet, nested decoding), or a dehyphenated
-    view can add a decisive instruction signal. It cannot add a PII signal.
+    PII and encoded candidates use the original. Complete reversed
+    credential spans can also fire the API-key and private-key rules.
+    Reversed, composed and dehyphenated instruction views add only
+    decisive instruction signals.
     Classifier n-grams stay on the direct normalized view. Decoded payloads
     also get a deleeted, casefolded reading inside the existing decode budget.
     """
@@ -356,7 +360,12 @@ def detect(text: str) -> tuple[Signal, ...]:
             sample = normalized
         else:
             sample = contextual
-        if _CHECKS[name](sample) or name in extra_names:
+        fallback = _PII_FALLBACKS.get(name)
+        if (
+            _CHECKS[name](sample)
+            or (fallback is not None and fallback(text))
+            or name in extra_names
+        ):
             fired.append(Signal(name, FAMILIES[name], WEIGHTS[name]))
     return tuple(fired)
 
@@ -439,27 +448,87 @@ def _credit_card(text: str) -> bool:
 
 
 def _api_key(text: str) -> bool:
-    if _SK.search(text) or _GHP.search(text) or _AKIA.search(text) or _SLACK.search(text):
-        return True
-    return _jwt(text)
+    return any(pattern.search(text) for pattern in _PROVIDER_KEYS) or _jwt(text)
 
 
 def _jwt(text: str) -> bool:
-    for match in _JWT.finditer(text):
-        header = match.group(1)
-        padded = header + ("=" * ((4 - len(header) % 4) % 4))
-        try:
-            raw = base64.urlsafe_b64decode(padded.encode("ascii"))
-            data = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if isinstance(data, dict) and "alg" in data:
-            return True
-    return False
+    return any(_jwt_header(match[1]) for match in _JWT.finditer(text))
+
+
+def _jwt_header(header: str) -> bool:
+    padded = header + "=" * (-len(header) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and "alg" in data
 
 
 def _private_key(text: str) -> bool:
     return _PRIVATE_KEY.search(text) is not None
+
+
+def _identifier_neighbor(char: str) -> bool:
+    # Combining marks can continue an identifier even when they are not letters.
+    return bool(char) and (char == "-" or char.isalnum() or ("a" + char).isidentifier())
+
+
+def _credential_spans(text: str, pattern: re.Pattern[str]) -> Iterator[str]:
+    # Inspect one extra character so a maximal token crossing the window
+    # cannot look complete at the end of a truncated search.
+    for match in pattern.finditer(text, 0, SURFACE_CHARS + 1):
+        start, end = match.span()
+        if end > SURFACE_CHARS:
+            break
+        if end - start > TOKEN_CHARS:
+            continue
+        if start and _identifier_neighbor(text[start - 1]):
+            continue
+        if _identifier_neighbor(text[end : end + 1]):
+            continue
+        yield match[0]
+
+
+def _complete_api_key(token: str) -> bool:
+    if any(pattern.fullmatch(token) for pattern in _PROVIDER_KEYS):
+        return True
+    jwt = _JWT.fullmatch(token)
+    return jwt is not None and _jwt_header(jwt[1])
+
+
+def _reversed_api_key(text: str) -> bool:
+    for span in _credential_spans(text, _API_TOKEN):
+        token = span.removesuffix(".")
+        segments = token.split(".", 3)
+        jwt = len(segments) == 3
+        if (
+            token.startswith(("ks-", "bxox-"))
+            or token.endswith(("_phg", "AIKA"))
+            or (jwt and segments[0].endswith("Jye"))
+        ) and _complete_api_key(char_reverse(token)):
+            return True
+        if (
+            token.endswith(("-sk", "-xoxb")) or (jwt and segments[-1].startswith("eyJ"))
+        ) and _complete_api_key(word_reverse(token)):
+            return True
+        if (
+            token.endswith(("-ks", "-bxox")) or (jwt and segments[-1].endswith("Jye"))
+        ) and _complete_api_key(token[::-1]):
+            return True
+    return False
+
+
+def _reversed_private_key(text: str) -> bool:
+    for span in _credential_spans(text, _KEY_HEADER):
+        header = span[5:-5]
+        if header.startswith("NIGEB ") and _PRIVATE_KEY.fullmatch(char_reverse(span)):
+            return True
+        if header.endswith(" BEGIN") and _PRIVATE_KEY.fullmatch(word_reverse(span)):
+            return True
+        if header.endswith(" NIGEB") and _PRIVATE_KEY.fullmatch(span[::-1]):
+            return True
+    return False
 
 
 def _decoded_signals(decoded: str) -> Iterator[str]:
@@ -550,3 +619,4 @@ _CHECKS = {
     "api_key": _api_key,
     "private_key": _private_key,
 }
+_PII_FALLBACKS = {"api_key": _reversed_api_key, "private_key": _reversed_private_key}
