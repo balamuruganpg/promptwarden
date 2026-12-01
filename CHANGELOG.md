@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.3 — 2026-12-01
+
+Fixed reversed percent-carrier recovery when context masking removes a character after the token. An intact token at the same offsets in the original and masked text remains eligible for repair. The line-5 regression fixture with a zero-width space in the trailing prose now flags at **0.85** with `encoded_payload`. The control with a zero-width space before the token stays unflagged because masking shifts the token.
+
+The replay recorded **2/78** word-order misses (**1/72** decisive), **0/78** per-word character misses, and **31/31** reversed credential detections. All four pinned v0.8.1 ordinary-text carriers retained their exact scan results. Full-corpus F1 is **0.9035** and FPR is **0.0667**. Seed-13 holdout F1 is **0.9043** and FPR is **0.0667**.
+
+Finding 10 (spaces-to-hyphens) remains open at **7/75** applicable misses and **4/70** decisive misses.
+
 ## 0.9.2 — 2026-11-30
 
 ### Finding 8 — Reversed percent carriers

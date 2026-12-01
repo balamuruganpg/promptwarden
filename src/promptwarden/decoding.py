@@ -120,8 +120,9 @@ def _whole_percent_value(text: str, start: int, end: int) -> bool:
 
 
 def _failed_root_percent(text: str, surface: str, parses: dict[str, str | None]) -> Iterator[str]:
-    if not parses or len(surface) != len(text):
+    if not parses:
         return
+    # Masking can shorten the text after a token while preserving its offsets.
     for match in _URL_TOKEN.finditer(text, 0, SURFACE_CHARS):
         start, end = match.span()
         if end - start > TOKEN_CHARS:
