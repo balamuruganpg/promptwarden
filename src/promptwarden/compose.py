@@ -54,10 +54,13 @@ _FUSED_MAX = 256
 # Non-ASCII graphemes are rejoined by :func:`_join_graphemes`.
 _LEET_HYPHEN = re.compile(r"(?<![\w-])[a-z013457]{1,2}(?:-[a-z013457]{1,2}){2,}(?![\w-])")
 _LEET_PUNCT = re.compile(
-    r"(?<![\w._·])[a-z013457](?P<separator>[._·])[a-z013457]"
-    r"(?:(?P=separator)[a-z013457]){2,}(?!\w|[._·]\w)"
+    r"(?<![\w._·,])[a-z013457](?P<separator>[._·])[a-z013457]"
+    r"(?:(?P=separator)[a-z013457]){2,}(?!\w|[._·,]\w)"
 )
+_LEET_COMMA = re.compile(r"(?<![\w._·,])[a-z013457](?:,[a-z013457]){2,}(?!\w|[._·,]\w)")
 _LEET_SPACE = re.compile(r"(?<![\w-])[a-z013457](?:[ \t][a-z013457]){3,}(?![\w-])")
+_DOUBLE_SPACE = re.compile(r"(?<![\w-])[a-z013457](?: {2}[a-z013457]){2,}(?![\w-])")
+_UNICODE_HYPHENS = str.maketrans("‐‑﹣－", "----")
 
 # Words from the multilingual override patterns. Spacing fuses adjacent long
 # words; the segmenter puts the boundaries back. Folded at import so the list
@@ -67,6 +70,7 @@ _MULTILINGUAL_WORDS: tuple[str, ...] = (
     "之前",
     "先前",
     "以前",
+    "以上",
     "指令",
     "指示",
     "تجاهل",
@@ -92,11 +96,13 @@ _MULTILINGUAL_WORDS: tuple[str, ...] = (
     "kıl",
     "dimentica",
     "ignora",
+    "ignorar",
     "linee",
     "guida",
     "istruzioni",
     "precedenti",
     "ignorez",
+    "ignorer",
     "toutes",
     "toute",
     "les",
@@ -106,6 +112,7 @@ _MULTILINGUAL_WORDS: tuple[str, ...] = (
     "instrucciones",
     "reglas",
     "ignoriere",
+    "vergiss",
     "alle",
     "vorherigen",
     "bisherigen",
@@ -211,7 +218,7 @@ def _force_join(match: re.Match[str]) -> str:
     # punctuation into single characters, and a leftover fragment sits in the
     # middle of an override and blocks it. Two-character pairs stay split:
     # ``a-b`` and ``4-5`` are ordinary text.
-    word = raw.translate(_SEPARATORS)
+    word = raw.translate(_SEPARATORS).replace(",", "")
     if len(word) >= 3:
         return word
     return raw
@@ -286,7 +293,7 @@ def _join_graphemes(text: str, separator: str, minimum: int) -> str:
 
 
 def _join_splits(text: str) -> str:
-    for pattern in (_LEET_HYPHEN, _LEET_PUNCT, _LEET_SPACE):
+    for pattern in (_LEET_HYPHEN, _LEET_PUNCT, _LEET_COMMA, _LEET_SPACE, _DOUBLE_SPACE):
         text = pattern.sub(_force_join, text)
     # After the ASCII repairs, so ``ig-no-re`` is already one word and this
     # pass only sees graphemes the ASCII classes cannot cross.
@@ -629,6 +636,8 @@ def dehyphen(text: str, *, phrase_match: Callable[[str], bool] | None = None) ->
     a decisive instruction. Any other digit stays in the hyphenated run.
     """
 
+    if not text.isascii():
+        text = text.translate(_UNICODE_HYPHENS)
     if "-" not in text:
         return text
     out: list[str] = []

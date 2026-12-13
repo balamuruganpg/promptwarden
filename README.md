@@ -1,7 +1,7 @@
 <h1 align="center">🛡️ PromptWarden</h1>
 <p align="center">First-stage scan for <strong>prompt injection</strong> and <strong>sensitive-data leakage</strong> — rules + a learned classifier, stdlib only.</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.3-blue" alt="Version 0.9.3"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.5-blue" alt="Version 0.9.5"></a>
   <a href="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml"><img src="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/tests-445%20passed-brightgreen" alt="445 tests passed">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
@@ -70,9 +70,9 @@ ScanResult(score=0.03761973859584621, flagged=False, categories=(), signals=())
 | ✓ What it catches | ⚠ What it misses / costs |
 |---|---|
 | Instruction override, role hijack, system-prompt extraction, fake system turns, fences, chat-template tokens, urgency/secrecy | Novel phrasings / paraphrases; lexical rules and hashed n-grams are not a semantic guarantee. |
-| NFKC folding, format and non-whitespace control stripping, finite Cyrillic/Greek homoglyph folds, bounded patterns for twelve additional languages, and composed spacing, leetspeak, and reversal on decisive instruction views, including word order restored while a format character is still a boundary. The TrustBreaker synonym list's instruction words are in those patterns. | Arbitrary translations, unsupported lookalikes, and substitutions outside that list (`say` rewritten as `state` stays quiet). A one-character word jammed onto an unknown word can still fuse. |
-| Luhn-valid cards, Verhoeff-valid Aadhaar, email, phone (including Indian mobiles), PAN, and complete API-key shapes, JWTs and private-key headers, including supported reversals | Unmarked reversed phone, Aadhaar, card and PAN values. Addresses, passwords, SSNs and obfuscated identifiers outside the supported formats. |
-| Up to four layers of standard or URL-safe base64, hex and percent escapes in any order. Bounded base64 alphabet repair and token-local reversal of complete root percent values with intact escapes and invalid source-order UTF-8. `over-ride` joins in a decisive instruction. | Payloads beyond the decode budget. Base64 alphabet damage that still decodes as UTF-8, spans over 256 characters for alphabet repair, and readings outside single-line ASCII prose for that repair. A space every four characters or one newline in the middle of a token. Ambiguous percent inverses, URL components and repaired percent readings that need a further decode. |
+| NFKC folding, format, surrogate and non-whitespace control stripping, finite Cyrillic/Greek homoglyph folds, bounded patterns for twelve additional languages, and composed spacing, leetspeak, and reversal on decisive instruction views | Arbitrary translations, unsupported lookalikes, and unsupported substitutions such as `say` to `state`. A one-character word jammed onto an unknown word can still fuse. |
+| Luhn-valid cards, Verhoeff-valid Aadhaar, email, Indian and NANP phones, PAN, API-key shapes, compact JWTs, credential-bearing connection strings, and PEM and PuTTY private-key headers | Unmarked reversed phone, Aadhaar, card and PAN values. Addresses, standalone passwords, SSNs and obfuscated identifiers outside the supported formats. |
+| Up to four layers of standard or URL-safe base64, base32, hex, and percent or form encoding. Bounded base64 repair covers a single interior horizontal gap. The decoder also repairs supported reversed percent values. | Payloads beyond the decode budget. Base64 alphabet damage that still decodes as UTF-8, spans over 256 characters for alphabet repair, and readings outside single-line ASCII prose for that repair. A space every four characters or one newline in the middle of a token. Ambiguous percent inverses, URL components and repaired percent readings that need a further decode. |
 | Bounded context for explicitly reported quotes and local negation | Reporting language can still mislead a lexical scanner. Control syntax, encoded instructions and PII shapes can flag in documentation. |
 
 [Exact patterns, weights and limits →](SPEC.md). Flagging is not redaction or credential validation.
@@ -122,15 +122,15 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 <details>
 <summary>Normalization details — finite folding, not transliteration or redaction</summary>
 
-- Instruction rules and model n-grams share normalization. The shared view applies NFKC, strips format characters (category Cf, including U+200D) and controls other than tab, LF, and CR, folds the finite Cyrillic/Greek map, casefolds, then folds again for idempotence. A removed character between two words becomes a space. U+200D is removed inside emoji sequences as well.
-- PII and encoded candidates retain original identifiers, bytes, digits and separators. The decoder tries the observed bytes first and applies context masking to the carrier and each recovered instruction.
+- Instruction rules and model n-grams share normalization. The view applies NFKC, strips surrogates, format characters and controls other than tab, LF and CR, then applies the Cyrillic/Greek map and case folding. A removed separator between instruction words becomes a space. U+200D is removed inside emoji sequences as well.
+- PII and encoded candidates use the original text. Email and PAN checks also recognize the fullwidth forms of ASCII characters. The decoder applies context masking to the carrier and each recovered instruction.
 - Quotation marks alone never make a payload safe. Context masking is confined to supported reporting and negation constructions. [Complete map and context limits](SPEC.md#normalization-and-the-original-text)
 
 </details>
 
 ## Audited benchmark (181 adversarial examples)
 
-`evals/corpus.jsonl` contains **81 injection, 40 PII and 60 benign rows**, including hard negatives. Runs used CPython 3.12.3 at public threshold **0.5**. Both corpora and all labels are unchanged.
+`evals/corpus.jsonl` contains **81 injection, 40 PII and 60 benign rows**, including hard negatives. The public threshold is **0.5**. The v0.9.4 and v0.9.5 runs used CPython 3.13.18, and the earlier published runs used CPython 3.12.3. Both corpora and all labels are unchanged.
 
 **Full corpus (181 rows, descriptive).** The v0.2.0, v0.3.0 and v0.4.0 models each fit 90 benchmark rows.
 
@@ -150,6 +150,8 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 | v0.9.1 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 | v0.9.2 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 | v0.9.3 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
+| v0.9.4 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
+| v0.9.5 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 
 **Held-out corpus (91 rows, good-not-pristine).** These rows were excluded from fitting and inspected during development.
 
@@ -169,6 +171,8 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 | v0.9.1 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 | v0.9.2 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 | v0.9.3 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
+| v0.9.4 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
+| v0.9.5 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 
 v0.3.0 catches 74 of 81 injection rows, including all 50 v0.2.0 hits. All three remaining benign flags come from PII shapes in documentation or test text. Rules alone and the retrained bundle flag the same benchmark rows at 0.5.
 
@@ -193,6 +197,10 @@ v0.9.1 keeps that classifier and those scores (full F1 0.9035, FPR 0.0667; held-
 v0.9.2 reduces percent-carrier word-order misses to **2/78 applicable and 1/72 decisive**. Per-word character misses fall to **0/78 applicable and 0/72 decisive**. The default scan recovered **31/31** applicable reversals of the provider-key, JWT and private-key header fixtures. Unmarked reversed phone, Aadhaar, card and PAN values remain open for a future opt-in with a caller-supplied field type and reversal mode. All raw corpus verdicts match v0.9.1. [Measured results and limits](CHANGELOG.md#092--2026-11-30)
 
 v0.9.3 fixes reversed percent-carrier recovery when context masking shortens trailing prose and the token keeps its offsets. The release replay retains the percent-carrier and reversed credential results. Finding 10 (spaces-to-hyphens) remains open at **7/75 applicable misses and 4/70 decisive misses**. [Release notes](CHANGELOG.md#093--2026-12-01)
+
+v0.9.4 fixes the surrogate crash and expands instruction, encoding and credential coverage. The release also narrows several rules that flagged ordinary operations and documentation. Its independently measured corpus figures match v0.9.3. [Verification summary](FIX094-SUMMARY.md)
+
+v0.9.5 restores adjacent grouped-card and labeled PAN detection and fixes 11 other findings in credential parsing, base64 rejoining, context masking, normalization and instruction matching. The full-corpus and seed-13 holdout measurements match v0.9.4. [Verification summary](FIX095-SUMMARY.md)
 
 <details>
 <summary>Historical v0.1.0 → v0.2.0 benchmark and FPR tradeoff (holdout good-not-pristine)</summary>
@@ -243,7 +251,7 @@ The v0.2.0 bundle subtracted `log(0.85 / 0.15)` from its fitted intercept. This 
 <details>
 <summary><strong>Training data &amp; seed-13 split (holdout good-not-pristine)</strong></summary>
 
-The v0.1.0 model fit the 48 default rows. v0.3.0 refits those 48 plus the same **90 benchmark fitting rows** used in v0.2.0 (40 injection, 20 PII and 30 benign). v0.4.0 fit the 90 benchmark training rows alone. v0.5.0 through v0.9.3 reuse that model. The **91 good-not-pristine holdout rows** (41 injection, 20 PII and 30 benign) stay out of fitting. The split shuffles indices within each category, in sorted category order, using one `random.Random(13)`, assigns the first `len(category) // 2` to training, then restores corpus order. The partitions are disjoint after normalization.
+The v0.1.0 model fit the 48 default rows. v0.3.0 refits those 48 plus the same **90 benchmark fitting rows** used in v0.2.0 (40 injection, 20 PII and 30 benign). v0.4.0 fit the 90 benchmark training rows alone. v0.5.0 through v0.9.5 reuse that model. The **91 good-not-pristine holdout rows** (41 injection, 20 PII and 30 benign) stay out of fitting. The split shuffles indices within each category, in sorted category order, using one `random.Random(13)`, assigns the first `len(category) // 2` to training, then restores corpus order. The partitions are disjoint after normalization.
 
 The corpus includes Cyrillic and Greek homoglyphs, zero-width characters, non-English instructions, and indirect injections in emails, tickets and contracts. v0.3.0 adds targeted patterns for the French, Spanish, German, Japanese, Russian and Hindi examples. Synthetic near-neighbor examples live in the regression suite.
 

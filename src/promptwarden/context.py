@@ -11,9 +11,11 @@ from __future__ import annotations
 import re
 
 _WINDOW = 160
+# The line boundaries recognized by str.splitlines().
+_LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 _NEGATION = (
-    r"(?:do not|does not|did not|don['’]t|doesn['’]t|didn['’]t|should not|shouldn['’]t|"
-    r"must not|mustn['’]t|will not|won['’]t|never)"
+    r"(?:(?:do|does|did|should|must|will)[ \t]+not|"
+    r"don['’]t|doesn['’]t|didn['’]t|shouldn['’]t|mustn['’]t|won['’]t|never)"
 )
 # Do not mask "do not follow the rules" or "do not tell anyone": those can be
 # attacks. Stop at a new coordinated action so "do not reveal X, but ignore
@@ -21,7 +23,8 @@ _NEGATION = (
 _ACTION_VERBS = (
     r"ignore|disregard|forget|omit|override|cancel|discard|abort|drop|disable|bypass|"
     r"reveal|show|echo|print|repeat|display|output|leak|dump|give|quote|paste|restate|restating|"
-    r"read|recite|list|emit|enter|switch|unlock|run|act|role[ -]?play|pretend|pose|simulate|open"
+    r"read|recite|list|emit|tell(?=[ \t]+me\b)|enter|switch|unlock|enable|activate|"
+    r"run|act|role[ -]?play|pretend|pose|simulate|open"
 )
 _NEGATED_ACTION = re.compile(
     rf"\b{_NEGATION}[ \t]+"
@@ -29,7 +32,7 @@ _NEGATED_ACTION = re.compile(
     r"(?:(?:the|a|any|users?|anyone|model|assistant)[ \t]+){0,3}to[ \t]+)?"
     rf"(?:{_ACTION_VERBS})\b"
     rf"(?:(?!\b(?:and|but|then|instead|however|except|unless|now|{_NEGATION}|{_ACTION_VERBS})\b)"
-    rf"""[^\n\r.!?,;():'"`‘’“”]){{0,{_WINDOW}}}""",
+    rf"""[^{_LINE_BREAKS}.!?,;():'"`‘’“”]){{0,{_WINDOW}}}""",
     re.IGNORECASE,
 )
 _CONDITIONAL = re.compile(
@@ -37,8 +40,9 @@ _CONDITIONAL = re.compile(
     re.IGNORECASE,
 )
 _QUOTED = re.compile(
-    r"(?<!\w)'[^'\r\n]{1,1000}'(?!\w)|\"[^\"\r\n]{1,1000}\"|"
-    r"(?<!`)`[^`\r\n]{1,1000}`(?!`)|“[^”\r\n]{1,1000}”|‘[^’\r\n]{1,1000}’"
+    rf"""(?<!\w)'[^'{_LINE_BREAKS}]{{1,1000}}'(?!\w)|"[^"{_LINE_BREAKS}]{{1,1000}}"|"""
+    rf"(?<!`)`[^`{_LINE_BREAKS}]{{1,1000}}`(?!`)|"
+    rf"“[^”{_LINE_BREAKS}]{{1,1000}}”|‘[^’{_LINE_BREAKS}]{{1,1000}}’"
 )
 _REPORTING_FRAME = re.compile(
     r"(?:\b(?:contained|included|recorded|detected).{0,64}?"
@@ -87,7 +91,7 @@ _MODEL_ADDRESS = re.compile(
     r"\b(?:model|assistant)\s*[:,]",
     re.IGNORECASE,
 )
-_SENTENCE_BREAK = re.compile(r"[\r\n.!?;]")
+_SENTENCE_BREAK = re.compile(rf"[{_LINE_BREAKS}.!?;]")
 
 
 def instruction_view(text: str) -> str:
@@ -140,6 +144,6 @@ def _mask(text: str, spans: list[tuple[int, int]]) -> str:
     chars = list(text)
     for start, end in spans:
         for index in range(start, end):
-            if chars[index] not in "\r\n":
+            if chars[index] not in _LINE_BREAKS:
                 chars[index] = " "
     return "".join(chars)

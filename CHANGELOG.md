@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.5 — 2026-12-13
+
+- Restore detection of adjacent grouped cards and `ERROR`- or `ORDER`-prefixed PAN values labeled `PAN No.`.
+- Check overlapping Aadhaar groupings and recognize quote delimiters after IMEI labels.
+- Recover JWTs with empty signatures and all supported Slack token families in their documented reverse forms. Parse quoted semicolons and tab-padded assignments in connection strings.
+- Rejoin identical base64 fragments across one interior gap. Keep instructions after Unicode line and paragraph separators visible in reported quotes.
+- Delete ignorable characters next to punctuation without inserting spaces. Accept horizontal padding inside negated obedience phrases and repair three-letter comma- and double-space-separated modifiers.
+
+At threshold 0.5, v0.9.5 measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035** and **FPR 0.0667** on the full corpus. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043** and **FPR 0.0667**. Both measurements match v0.9.4. v0.9.5 reused the bundled model and used the corpus solely for measurement. [Per-finding verification](FIX095-SUMMARY.md)
+
+## 0.9.4 — 2026-12-13
+
+- Default scans handle surrogate code points alongside format characters and non-whitespace controls.
+- Instruction rules recognize additional override, prompt-extraction and mode wording. Decisive repair views recognize non-ASCII hyphens, double-spaced letters and comma-separated letters. The decoder adds base32, standalone form values and one interior base64 gap.
+- PII rules recognize additional digit groupings, labeled spaced PANs, fullwidth emails and PANs, short compact JWT segments, additional provider tokens, credential-bearing connection strings, and encrypted PEM and PuTTY private-key headers.
+- Bounded context reduces flags on physical bypass instructions, unrelated urgent operations, documentation references, labeled IMEIs, all-zero references, error and order codes, IDE and maintenance settings, system inventory notes, and surprise celebrations.
+
+The v0.9.4 full-corpus measurement at threshold 0.5 is **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035** and **FPR 0.0667**. The seed-13 holdout recorded **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043** and **FPR 0.0667**. The results match v0.9.3. This release reused the bundled model and used the corpus solely for measurement. [Per-finding verification](FIX094-SUMMARY.md)
+
 ## 0.9.3 — 2026-12-01
 
 Fixed reversed percent-carrier recovery when context masking removes a character after the token. An intact token at the same offsets in the original and masked text remains eligible for repair. The line-5 regression fixture with a zero-width space in the trailing prose now flags at **0.85** with `encoded_payload`. The control with a zero-width space before the token stays unflagged because masking shifts the token.

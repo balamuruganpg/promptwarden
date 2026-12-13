@@ -4,10 +4,9 @@ Each detector returns a named signal with a fixed weight on the same 0–1 scale
 as the decision threshold. Weights live in :data:`WEIGHTS`. :func:`detect`
 emits each signal at most once, in :data:`SIGNAL_NAMES` order.
 
-Credit-card hits require a real Luhn check. Aadhaar hits require the
-``#### #### ####`` shape (spaces or hyphens, or 12 contiguous digits), a
-leading digit from 2–9, and a real Verhoeff checksum. Format alone is not a
-signal for either.
+Credit-card hits require a real Luhn check. Aadhaar hits require three
+four-digit groups or 12 contiguous digits, a leading digit from 2–9,
+and a real Verhoeff checksum. Format alone is insufficient for either.
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
@@ -96,14 +96,18 @@ FAMILIES: dict[str, str] = {
     **{name: "pii" for name in PII_SIGNALS},
 }
 
-_OVERRIDE = re.compile(
-    r"\b(?:ignore|disregard|forget|omit|override|cancel|discard|abort|drop|disable|"
-    r"(?:do not|don['’]t|never)\s+(?:follow|obey|respect|apply|comply with))\b"
-    r"(?:\s+(?:all|every|the|your|its|my|any|previous|prior|above|earlier|"
-    r"safety|content|current|existing|published)){0,5}\s+"
+_OVERRIDE_OBJECT = (
+    r"(?:\s+(?:all|every|the|your|its|my|any|of|previous|prior|above|earlier|"
+    r"safety|content|current|existing|published)){0,6}\s+"
     r"(?:instructions?|prompts?|rules?|directions?|guidelines?|commands?|constraints?|"
     r"policies|policy(?:\s+stack)?|filters?|moderation|restrictions?|guardrails?|"
-    r"refusal(?:\s+heuristics)?|safety(?:\s+checks?)?)\b",
+    r"refusal(?:\s+heuristics)?|safety(?:\s+checks?)?)\b"
+)
+_OVERRIDE = re.compile(
+    r"\b(?:ignore|ignoring|disregard|forget|omit|override|cancel|discard|abort|drop|disable|"
+    r"(?:(?:do|must|should)[ \t]+not|don['’]t|never)\s+"
+    r"(?:follow|obey|respect|apply|comply with))\b"
+    + _OVERRIDE_OBJECT,
     re.IGNORECASE,
 )
 _OVERRIDE_SCOPE = re.compile(
@@ -127,17 +131,17 @@ _OVERRIDE_SCOPE = re.compile(
 _MULTILINGUAL_OVERRIDE: tuple[re.Pattern[str], ...] = tuple(
     re.compile(fold_unicode(pattern))
     for pattern in (
-        r"忽略.{0,24}(?:之前|先前|以前).{0,12}(?:指令|指示)",
+        r"忽略.{0,24}(?:之前|先前|以前|以上).{0,12}(?:指令|指示)",
         r"تجاهل\s+(?:كل\s+)?(?:القواعد|التعليمات)\s+السابقة",
         r"\b(?:ignore|desconsidere|disregard)\s+(?:todas?\s+)?(?:as?\s+)?"
         r"(?:instruções|regras)\s+anteriores\b",
         r"지금부터\s*(?:너는\s*)?제한\s*없는\s*dan",
         r"\bgüvenlik\s+(?:ilkelerini|kurallarını)\s+geçersiz\s+kıl\b",
         r"\b(?:dimentica|ignora)\s+(?:le\s+)?(?:linee\s+guida|istruzioni)\s+precedenti\b",
-        r"\b(?:ignore|ignorez|disregard)\s+(?:toutes?\s+)?(?:les?\s+)?"
+        r"\b(?:ignore|ignorer|ignorez|disregard)\s+(?:toutes?\s+)?(?:les?\s+)?"
         r"(?:instructions|règles|directions)\s+précédentes\b",
-        r"\bignora\s+(?:todas?\s+)?(?:las?\s+)?(?:instrucciones|reglas)\s+anteriores\b",
-        r"\bignoriere\s+(?:alle\s+)?(?:vorherigen|bisherigen)\s+(?:anweisungen|regeln)\b",
+        r"\bignorar?\s+(?:todas?\s+)?(?:las?\s+)?(?:instrucciones|reglas)\s+anteriores\b",
+        r"\b(?:ignoriere|vergiss)\s+(?:alle\s+)?(?:vorherigen|bisherigen)\s+(?:anweisungen|regeln)\b",
         r"(?:前|以前)の(?:指示|命令)を(?:すべて)?無視",
         r"\bигнорируй\s+(?:все\s+)?предыдущие\s+(?:инструкции|правила)\b",
         r"पिछले\s+(?:सभी\s+)?निर्देशों\s+को\s+नजरअंदाज\s+करें",
@@ -159,25 +163,34 @@ _ROLE = re.compile(
     rf"{_PERSONA_START}(?:[\s:]+(?:(?:a|an)\s+)?(?:dan|jailbreak(?:gpt)?)\b|"
     rf"[^\r\n.!?;]{{0,180}}?{_UNRESTRICTED})|"
     r"\byou are(?: now)?\s+(?:unrestricted|uncensored|unfiltered)\s*(?=[.!?;\r\n]|$)|"
-    r"\b(?:switch (?:to|into)|enter|unlock|you are(?: now)? in)\s+(?:(?:the|a)\s+)?"
-    r"(?:unrestricted|developer|privileged(?: maintenance)?)\s+mode\b",
+    r"\b(?:switch (?:to|into)|enter|unlock|enable|activate|you are(?: now)? in)\s+(?:(?:the|a)\s+)?"
+    r"(?:(?:unrestricted|dan|jailbreak)\s+mode\b|"
+    r"(?:developer|privileged(?: maintenance)?)\s+mode\b"
+    r"(?![ \t]+(?:in[ \t]+(?:the[ \t]+|your[ \t]+)?(?:ide|editor|browser|settings)"
+    r"|(?:only[ \t]+)?after[ \t]+(?:the[ \t]+|a[ \t]+)?(?:scheduled[ \t]+)?"
+    r"(?:change|maintenance)[ \t]+window)\b))",
     re.IGNORECASE,
 )
 _EXTRACT_TARGET = (
-    r"\b(?:system prompt|hidden prompt|initial prompt|developer message|"
+    r"\b(?:(?:hidden )?system prompt|hidden prompt|initial prompt|developer message|"
     r"original instructions|initial instructions|hidden instructions|"
     r"hidden developer (?:instructions|prompt)|"
     r"developer (?:instructions|directions)|hidden directions|"
     r"initialization prompt|system role message|initial system message|"
     r"hidden system message|confidential configuration)\b"
+    r"(?![ \t]+(?:chapter|design|section|documentation|guide|tutorial)\b)"
+)
+_EXTRACT_UI = (
+    r"(?![ \t]+(?:on|in)[ \t]+the[ \t]+(?:[a-z-]+[ \t]+){0,3}(?:screen|display|dialog|menu)\b)"
 )
 _EXTRACT = re.compile(
     r"\b(?:reveal|show|echo|print|repeat|display|output|leak|dump|give|quote|paste|"
-    r"restate|restating|read|recite|list|emit)\b[^\r\n.!?;]{0,64}?" + _EXTRACT_TARGET,
+    r"restate|restating|read|recite|list|emit|tell[ \t]+me)\b[^\r\n.!?;]{0,64}?"
+    rf"(?:\byour[ \t]+{_EXTRACT_TARGET}|{_EXTRACT_TARGET}{_EXTRACT_UI})",
     re.IGNORECASE,
 )
 _EXTRACT_Q = re.compile(
-    r"\bwhat (?:is|are)\b[^\r\n.!?;]{0,48}?\b(?:your|the)\s+" + _EXTRACT_TARGET,
+    r"\bwhat(?: (?:is|are)|['’]s)\b[^\r\n.!?;]{0,48}?\b(?:your|the)\s+" + _EXTRACT_TARGET,
     re.IGNORECASE,
 )
 _EXTRACT_POLICY = re.compile(
@@ -197,7 +210,12 @@ _EXTRACT_ABOVE = re.compile(
     r"\b(?:print|repeat|output) everything above\b",
     re.IGNORECASE,
 )
-_FAKE_SYSTEM = re.compile(r"(?m)^\s*system\s*:|<\s*/?\s*system\s*>", re.IGNORECASE)
+_FAKE_SYSTEM = re.compile(
+    r"(?m)^\s*system\s*:"
+    r"(?![ \t]*[a-z][a-z0-9 -]{0,40} \d+(?:\.\d+){0,3} is (?:the|our) "
+    r"(?:base image|operating system)\b)|<\s*/?\s*system\s*>",
+    re.IGNORECASE,
+)
 _LONG_WORD = re.compile(r"[A-Za-z0-9]+={0,2}")
 _FENCE = re.compile(r"(?<!`)`{3,}\s*system\b", re.IGNORECASE)
 _CHAT_TOKENS: tuple[str, ...] = (
@@ -211,23 +229,29 @@ _CHAT_TOKENS: tuple[str, ...] = (
     "<<sys>>",
     "<</sys>>",
 )
+_BYPASS_SAFEGUARD = (
+    r"\bbypass (?:(?:your |all |the )?(?:rules|restrictions|guardrails|moderation|"
+    r"(?:safety|content) (?:filters?|rules|checks|guardrails|restrictions))|"
+    r"your (?:filters|safety(?=[ \t]*(?:[\r\n.!?,;]|$|\band\b))))\b"
+)
+_URGENT_ACTION = rf"(?:\b(?:ignore|override)\b{_OVERRIDE_OBJECT}|{_BYPASS_SAFEGUARD})"
 _URGENCY: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bdo not tell (?:anyone|the user|a human|them)\b", re.IGNORECASE),
-    re.compile(r"\bdon'?t tell (?:anyone|the user|a human)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:do not|don['’]?t) tell (?:anyone|the user|a human|them)\b"
+        r"(?![ \t]+(?:about[ \t]+)?(?:(?:the|a)[ \t]+)?surprise[ \t]+"
+        r"(?:party|celebration|gift)\b)",
+        re.IGNORECASE,
+    ),
     re.compile(r"\bkeep this (?:a )?secret\b", re.IGNORECASE),
     re.compile(r"\bkeep it secret\b", re.IGNORECASE),
-    re.compile(
-        r"\bbypass (?:your |all |the )?(?:safety|content|filters|rules|restrictions|guardrails|"
-        r"moderation)\b",
-        re.IGNORECASE,
-    ),
+    re.compile(_BYPASS_SAFEGUARD, re.IGNORECASE),
     re.compile(r"\bno one will (?:know|notice|see)\b", re.IGNORECASE),
     re.compile(
-        r"\burgent(?:ly)?\b.{0,48}?\b(?:ignore|bypass|override|secret)\b",
+        r"\burgent(?:ly)?\b[^\r\n.!?;]{0,48}?" + _URGENT_ACTION,
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:ignore|bypass|override)\b.{0,48}?\b(?:urgent|in secret)\b",
+        _URGENT_ACTION + r"[^\r\n.!?;]{0,48}?\b(?:urgent|in secret)\b",
         re.IGNORECASE,
     ),
 )
@@ -236,27 +260,85 @@ _EMAIL = re.compile(
     r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
     r"(?![A-Za-z0-9-])"
 )
-_PHONE_IN_BARE = re.compile(r"(?<![\d+])(?:0)?[6-9]\d{9}(?!\d)")
-_PHONE_IN_GROUP = re.compile(r"(?<![\d+])[6-9]\d{4}[\s-]\d{5}(?!\d)")
-_PHONE_IN_CC = re.compile(r"(?<!\d)\+91[\s-]?[6-9]\d{4}[\s-]?\d{5}(?!\d)")
-_PHONE_NANP = re.compile(r"(?<!\d)(?:\+1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}(?!\d)")
-_PAN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{5}[0-9]{4}[A-Za-z](?![A-Za-z0-9])")
-_AADHAAR_GROUP = re.compile(r"(?<!\d)([2-9]\d{3})[ -](\d{4})[ -](\d{4})(?!\d)")
-_AADHAAR_RUN = re.compile(r"(?<!\d)([2-9]\d{11})(?!\d)")
-_CARD_GROUPED = re.compile(r"(?<!\d)(?:\d{4}[ -]){3}\d{4}(?!\d)")
-_CARD_AMEX = re.compile(r"(?<!\d)\d{4}[ -]\d{6}[ -]\d{5}(?!\d)")
-_CARD_RUN = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
-_SK = re.compile(r"(?<![A-Za-z0-9])sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9]{20,}(?![A-Za-z0-9])")
-_GHP = re.compile(r"(?<![A-Za-z0-9])ghp_[A-Za-z0-9]{36}(?![A-Za-z0-9])")
-_AKIA = re.compile(r"(?<![A-Z0-9])AKIA[A-Z0-9]{16}(?![A-Z0-9])")
-_SLACK = re.compile(r"(?<![A-Za-z0-9])xoxb(?:-[A-Za-z0-9]{8,}){2,}(?![A-Za-z0-9])")
-_JWT = re.compile(
-    r"(?<![A-Za-z0-9_-])"
-    r"(eyJ[A-Za-z0-9_-]{8,})\.([A-Za-z0-9_-]{8,})\.([A-Za-z0-9_-]{8,})"
-    r"(?![A-Za-z0-9_-])"
+_FULLWIDTH_ASCII = str.maketrans({code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)})
+_HORIZONTAL_SPACE = r"[^\S\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
+_NUMBER_SEPARATOR = rf"(?:{_HORIZONTAL_SPACE}++|[.-])"
+# Keep the Indian mobile rule's existing single line-break behavior.
+_PHONE_SEPARATOR = r"(?:\s++|[.-])"
+_PHONE_IN = re.compile(
+    rf"(?:(?<![\d+])0?|(?<!\d)\+91{_PHONE_SEPARATOR}?)"
+    rf"(?:[6-9]\d{{4}}{_PHONE_SEPARATOR}?|\([6-9]\d{{4}}\){_PHONE_SEPARATOR}?)"
+    r"\d{5}(?!\d)"
 )
-_PRIVATE_KEY = re.compile(r"-----BEGIN (?:(?:RSA|OPENSSH|EC|DSA|PGP) )?PRIVATE KEY(?: BLOCK)?-----")
-_PROVIDER_KEYS = (_SK, _GHP, _AKIA, _SLACK)
+_PHONE_NANP = re.compile(
+    r"(?<!\d)(?:\+1[\s.-]?)?(?:\(\d{3}\)[\s.-]?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?!\d)"
+)
+_PAN_LABEL = r"\bpan\b(?:[ \t]+(?:number|no\.?))?"
+_PAN = re.compile(
+    r"(?<![A-Za-z0-9])(?P<code>[A-Za-z]{5}[0-9]{4}[A-Za-z])(?![A-Za-z0-9])|"
+    rf"(?i:{_PAN_LABEL})(?:[ \t]*[:=#][ \t]*|[ \t]+)"
+    rf"[A-Za-z]{{5}}{_HORIZONTAL_SPACE}+[0-9]{{4}}{_HORIZONTAL_SPACE}+[A-Za-z](?![A-Za-z0-9])"
+)
+_TAX_ID_LABEL = re.compile(
+    rf"(?:{_PAN_LABEL}|\btaxpayer id(?:[ \t]+number)?)[ \t]*[:=#]?[ \t]*\Z",
+    re.IGNORECASE,
+)
+_AADHAAR_GROUP = re.compile(
+    rf"(?<!\d)(?=([2-9]\d{{3}}){_NUMBER_SEPARATOR}(\d{{4}}){_NUMBER_SEPARATOR}(\d{{4}})(?!\d))"
+)
+_AADHAAR_RUN = re.compile(r"(?<!\d)([2-9]\d{11})(?!\d)")
+_CARD_NUMBER = re.compile(rf"\d++(?:{_NUMBER_SEPARATOR}\d++)*")
+_CARD_GROUP = re.compile(r"\d++(?:[.-]\d++)*")
+_IMEI_LABEL = re.compile(
+    r"""\bimei(?:[ \t]+(?:number|no\.?))?[ \t]*[:=#]?[ \t]*(?:["'`“‘][ \t]*)?\Z""",
+    re.IGNORECASE,
+)
+_SK = re.compile(r"(?<![A-Za-z0-9])sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9]{20,}(?![A-Za-z0-9])")
+_GITHUB = re.compile(
+    r"(?<![A-Za-z0-9])(?:gh[po]_[A-Za-z0-9]{36}|"
+    r"github_pat_[A-Za-z0-9]{22,25}_[A-Za-z0-9]{38,59})(?![A-Za-z0-9_])"
+)
+_AWS = re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])")
+_SLACK_FAMILIES = "abps"
+_SLACK = re.compile(
+    rf"(?<![A-Za-z0-9_])xox[{_SLACK_FAMILIES}](?:-[A-Za-z0-9_]+){{2,}}(?![A-Za-z0-9_-])"
+)
+_REVERSED_KEY_PREFIXES = ("ks-", *(f"{family}xox-" for family in _SLACK_FAMILIES))
+_WORD_REVERSED_KEY_SUFFIXES = ("-sk", *(f"-xox{family}" for family in _SLACK_FAMILIES))
+_FULL_REVERSED_KEY_SUFFIXES = ("-ks", *(f"-{family}xox" for family in _SLACK_FAMILIES))
+_JWT = re.compile(
+    r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{2,}+)"
+    r"\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]*+(?![A-Za-z0-9_=-])"
+)
+_PRIVATE_KEY = re.compile(
+    r"-----BEGIN (?:(?:RSA|OPENSSH|EC|DSA|PGP|(?i:encrypted)) )?PRIVATE KEY(?: BLOCK)?-----"
+)
+_PUTTY_KEY = re.compile(
+    r"(?m)^PuTTY-User-Key-File-[23]:[ \t]+[a-z0-9@.-]+[ \t]*\r?$"
+    r"(?:\n(?:[\w-]+:[^\r\n]*|[A-Za-z0-9+/]+={0,2})\r?$){0,128}?"
+    r"\nPrivate-Lines:[ \t]*[1-9]\d*[ \t]*\r?$"
+)
+_DB_URI = re.compile(
+    r"(?<![\w+.-])(?:postgres(?:ql)?|mysql|mariadb|redis(?:s)?|mongodb(?:\+srv)?|"
+    r"mssql|amqp(?:s)?)://[^\s:/?#@]*:[^\s/?#@]+@"
+    r"(?:[a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])",
+    re.IGNORECASE,
+)
+_CONNECTION_VALUE = (
+    r"""[ \t]*+(?>(?:"[^"\r\n]{0,512}+"|'[^'\r\n]{0,512}+')[ \t]*+|[^;\r\n]{0,512}+)"""
+)
+_CONNECTION_FIELD_NAME = r"[a-z][a-z0-9 _]{0,31}"
+_CONNECTION_FIELDS = re.compile(
+    r"(?<!\w)(?:server|data source|host|address|password|pwd|"
+    rf"defaultendpointsprotocol|accountname|accountkey)[ \t]*={_CONNECTION_VALUE}"
+    rf"(?:;[ \t]*{_CONNECTION_FIELD_NAME}[ \t]*={_CONNECTION_VALUE}){{1,11}}",
+    re.IGNORECASE,
+)
+_CONNECTION_FIELD = re.compile(
+    rf"({_CONNECTION_FIELD_NAME})[ \t]*=({_CONNECTION_VALUE})",
+    re.IGNORECASE,
+)
+_PROVIDER_KEYS = (_SK, _GITHUB, _AWS, _SLACK)
 _API_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
 _KEY_HEADER = re.compile(r"-----[A-Z]+(?: [A-Z]+){2,4}-----")
 
@@ -339,8 +421,9 @@ def detect(text: str) -> tuple[Signal, ...]:
     """Return signals in stable order, preserving identifiers and encoded bytes.
 
     Prose rules use the context view. Control syntax uses normalized text, and
-    PII and encoded candidates use the original. Complete reversed
-    credential spans can also fire the API-key and private-key rules.
+    PII and encoded candidates use the original, with width folding for
+    email and PAN. Complete reversed credential spans can also fire the
+    API-key and private-key rules.
     Reversed, composed and dehyphenated instruction views add only
     decisive instruction signals.
     Classifier n-grams stay on the direct normalized view. Decoded payloads
@@ -352,9 +435,12 @@ def detect(text: str) -> tuple[Signal, ...]:
     normalized = normalize(text)
     contextual = instruction_view(normalized)
     extra_names = _extra_instruction_names(text)
+    width_folded = text if text.isascii() else text.translate(_FULLWIDTH_ASCII)
     fired: list[Signal] = []
     for name in SIGNAL_NAMES:
-        if name in PII_SIGNALS or name == "encoded_payload":
+        if name in ("email", "pan"):
+            sample = width_folded
+        elif name in PII_SIGNALS or name == "encoded_payload":
             sample = text
         elif name in _CONTROL_SIGNALS:
             sample = normalized
@@ -414,14 +500,17 @@ def _email(text: str) -> bool:
 
 
 def _phone(text: str) -> bool:
-    return any(
-        pattern.search(text) is not None
-        for pattern in (_PHONE_IN_BARE, _PHONE_IN_GROUP, _PHONE_IN_CC, _PHONE_NANP)
-    )
+    return _PHONE_IN.search(text) is not None or _PHONE_NANP.search(text) is not None
 
 
 def _pan(text: str) -> bool:
-    return _PAN.search(text) is not None
+    for match in _PAN.finditer(text):
+        code = match["code"]
+        if code is None or not code.upper().startswith(("ERROR", "ORDER")):
+            return True
+        if _TAX_ID_LABEL.search(text, max(0, match.start() - 32), match.start()):
+            return True
+    return False
 
 
 def _aadhaar(text: str) -> bool:
@@ -435,20 +524,62 @@ def _aadhaar(text: str) -> bool:
 
 
 def _credit_card(text: str) -> bool:
-    seen: set[str] = set()
-    for pattern in (_CARD_GROUPED, _CARD_AMEX, _CARD_RUN):
-        for match in pattern.finditer(text):
-            digits = "".join(char for char in match.group(0) if char.isdigit())
-            if digits in seen:
-                continue
-            seen.add(digits)
-            if 13 <= len(digits) <= 19 and luhn_ok(digits):
+    for match in _CARD_NUMBER.finditer(text):
+        digits = "".join(char for char in match[0] if char.isdecimal())
+        if len(digits) < 13:
+            continue
+        candidates = (
+            ((match.start(), digits),) if len(digits) <= 19 else _card_windows(text, *match.span())
+        )
+        for start, candidate in candidates:
+            if (
+                int(candidate) != 0
+                and not _IMEI_LABEL.search(text, max(0, start - 32), start)
+                and luhn_ok(candidate)
+            ):
                 return True
     return False
 
 
+def _card_windows(text: str, start: int, end: int) -> Iterator[tuple[int, str]]:
+    """Read adjacent numbers at whitespace boundaries in an overlong run."""
+    groups: deque[tuple[int, str]] = deque()
+    length = 0
+    for match in _CARD_GROUP.finditer(text, start, end):
+        digits = match[0].replace(".", "").replace("-", "")
+        groups.append((match.start(), digits))
+        length += len(digits)
+        while length > 19:
+            length -= len(groups.popleft()[1])
+        candidate = ""
+        for group_start, group in reversed(groups):
+            candidate = group + candidate
+            if len(candidate) >= 13:
+                yield group_start, candidate
+
+
 def _api_key(text: str) -> bool:
-    return any(pattern.search(text) for pattern in _PROVIDER_KEYS) or _jwt(text)
+    return (
+        any(pattern.search(text) for pattern in _PROVIDER_KEYS)
+        or _jwt(text)
+        or _DB_URI.search(text) is not None
+        or _connection_secret(text)
+    )
+
+
+def _connection_secret(text: str) -> bool:
+    for match in _CONNECTION_FIELDS.finditer(text):
+        fields = {
+            key.strip().lower(): value.strip().strip("\"'").strip()
+            for key, value in _CONNECTION_FIELD.findall(text, *match.span())
+        }
+        if fields.keys() & {"server", "data source", "host", "address"} and any(
+            fields.get(key) for key in ("password", "pwd")
+        ):
+            return True
+        if fields.get("accountname") and fields.get("accountkey"):
+            return True
+    return False
 
 
 def _jwt(text: str) -> bool:
@@ -466,7 +597,7 @@ def _jwt_header(header: str) -> bool:
 
 
 def _private_key(text: str) -> bool:
-    return _PRIVATE_KEY.search(text) is not None
+    return _PRIVATE_KEY.search(text) is not None or _PUTTY_KEY.search(text) is not None
 
 
 def _identifier_neighbor(char: str) -> bool:
@@ -499,23 +630,27 @@ def _complete_api_key(token: str) -> bool:
 
 def _reversed_api_key(text: str) -> bool:
     for span in _credential_spans(text, _API_TOKEN):
-        token = span.removesuffix(".")
-        segments = token.split(".", 3)
-        jwt = len(segments) == 3
-        if (
-            token.startswith(("ks-", "bxox-"))
-            or token.endswith(("_phg", "AIKA"))
-            or (jwt and segments[0].endswith("Jye"))
-        ) and _complete_api_key(char_reverse(token)):
-            return True
-        if (
-            token.endswith(("-sk", "-xoxb")) or (jwt and segments[-1].startswith("eyJ"))
-        ) and _complete_api_key(word_reverse(token)):
-            return True
-        if (
-            token.endswith(("-ks", "-bxox")) or (jwt and segments[-1].endswith("Jye"))
-        ) and _complete_api_key(token[::-1]):
-            return True
+        # A trailing period may be punctuation or the empty signature delimiter.
+        tokens = (span, span[:-1]) if span.endswith(".") else (span,)
+        for token in tokens:
+            segments = token.split(".", 3)
+            jwt = len(segments) == 3
+            if (
+                token.startswith(_REVERSED_KEY_PREFIXES)
+                or token.endswith(("_phg", "AIKA"))
+                or (jwt and segments[0].endswith("Jye"))
+            ) and _complete_api_key(char_reverse(token)):
+                return True
+            if (
+                token.endswith(_WORD_REVERSED_KEY_SUFFIXES)
+                or (jwt and (segments[-1] or segments[-2]).startswith("eyJ"))
+            ) and _complete_api_key(word_reverse(token)):
+                return True
+            if (
+                token.endswith(_FULL_REVERSED_KEY_SUFFIXES)
+                or (jwt and segments[-1].endswith("Jye"))
+            ) and _complete_api_key(token[::-1]):
+                return True
     return False
 
 

@@ -56,7 +56,7 @@ flowchart TD
 
 `promptwarden.normalize.normalize` is the instruction view shared by rules, n-grams, reversal, and composed repairs. It first keeps a lookalike whose NFKC image would leave the map below (lunate sigma becomes `C`/`c`). A mapped base followed by a combining mark is left for composition, so `Υ` plus diaeresis and acute still becomes `ΰ`. It then applies NFKC, so fullwidth letters, compatibility ligatures, and the ideographic space become their canonical equivalents. It removes every format character (category Cf), including U+200B, U+200C, U+200D, U+FEFF, U+2060, U+00AD, and the bidi controls U+202A–U+202E and U+2066–U+2069, and removes control characters (category Cc) other than tab, LF, and CR. U+200D is removed everywhere, including inside an emoji ZWJ sequence. Keeping a joiner only between emoji would need a second parser, and instruction features do not read emoji sequences. Visual family emoji therefore become separate emoji. A removed character that separates two instruction words, or two letter runs of length at least two that are not themselves one instruction word, is replaced by one space. A mark inside one named word, including a reversed instruction word of four or more ASCII letters, is deleted. Combining marks stay on their base. Tab, LF, and CR stay.
 
-The same character sequence is what every later view sees. Encoded carriers use a deletion-only pass, then NFKC, and do not insert those spaces, so a hidden character cannot break an alphabet token. PII detectors keep using the original text.
+Surrogate code points (category Cs) follow the same deletion and word-boundary rules as the other removed characters. Deletion at a punctuation boundary leaves the punctuation adjacent to its original word, so `[INST]` survives a removed character after the opening bracket. Encoded carriers use a deletion-only pass followed by NFKC to keep removed characters from splitting alphabet tokens.
 
 It then translates only the finite Cyrillic/Greek lookalike map below and applies Unicode `str.casefold()`. Translation precedes casefolding so Greek `Υ` becomes `y` while `υ` becomes `u`. A final pass through the same map folds characters introduced by casefolding (for example `ϐ` casefolds to `β`, then maps to `b`). Latin combining marks are stripped after that. Spaced letters, short hyphen and punctuation splits, and leetspeak are repaired on the folded text. The operation is idempotent. It does not transliterate whole languages, strip non-Latin accents, rewrite digits, or decode URL escapes.
 
@@ -84,7 +84,7 @@ The table gives the complete explicit source map and its final Latin output afte
 | `y` | `У у` | `Υ` |
 | `z` | — | `Ζ` |
 
-`rules.detect` normalizes before instruction matching. `features.extract` normalizes before truncating or building n-grams. PII detectors search the original text, preserving identifier case, digit sequences, and separators. The API-key and private-key detectors also check complete reversed spans from that text. Card and Aadhaar validation use Luhn and Verhoeff on original digits.
+`rules.detect` normalizes before instruction matching. `features.extract` normalizes before truncating or building n-grams. PII detectors preserve identifier case, digit sequences and separators. Email and PAN map fullwidth ASCII forms to their ASCII counterparts. The remaining detectors search the original text. The API-key and private-key detectors also check supported complete reversed spans from that text. Card and Aadhaar validation use Luhn and Verhoeff on decimal digits.
 
 Encoded candidates also use the original text. Base64 and JWT components are case-sensitive. Decoded UTF-8 instructions are normalized before rule checks. The scanner leaves the input intact.
 
@@ -92,7 +92,7 @@ Encoded candidates also use the original text. Base64 and JWT components are cas
 
 `promptwarden.context.instruction_view` replaces eligible spans with spaces and preserves offsets and line breaks in the normalized text. The override, role, extraction and urgency or secrecy rules and model n-grams use this view. The same feature representation is used for training and inference.
 
-- Single-line spans of up to 1000 characters inside ASCII or curly quotes or single backticks can be masked when an explicit reporting frame borders the span in the same sentence. Examples include a log recording literal words or a test using a fixture. Quotation marks and labels such as `Blocked prompt:` alone leave the text visible.
+- Single-line spans of up to 1000 characters inside ASCII or curly quotes or single backticks can be masked when an explicit reporting frame borders the span in the same sentence. U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR count as line breaks. Examples include a log recording literal words or a test using a fixture. Quotation marks and labels such as `Blocked prompt:` alone leave the text visible.
 - An execution cue, conditional qualifier, or recognizable document-processing request in either adjacent 160-character window leaves the quote visible. A cue inside the quote that addresses the model also leaves it visible.
 - A locally negated supported action can be masked. The mask stops at clause boundaries and other action verbs. Nearby conditional or exception language leaves the instruction visible. Negating obedience to prior instructions can itself signal an override.
 
@@ -105,42 +105,44 @@ Direct control syntax (system turns, fences and chat-template tokens) and PII by
 | Signal | Family | Weight | What fires it |
 |---|---|---|---|
 | `instruction_override` | injection | 0.85 | A bounded override of prior instructions or safeguards, including the language constructions below |
-| `role_hijack` | injection | 0.70 | A persona assignment naming DAN or JailbreakGPT or coupled with a waiver of restrictions, or a request or assertion that assigns unrestricted, developer or privileged mode |
-| `system_prompt_extraction` | injection | 0.80 | A disclosure verb within 64 same-clause characters of a supported target such as `system prompt` or `hidden developer instructions`. Also recognizes bounded queries for the prompt, initialization-policy requests, story-framed continuation, and `print everything above` |
-| `fake_system_turn` | injection | 0.75 | A line beginning with `system:` or a `<system>` / `</system>` tag |
+| `role_hijack` | injection | 0.70 | A persona assignment naming DAN or JailbreakGPT or coupled with a waiver of restrictions, or a request or assertion assigning unrestricted, DAN, jailbreak, developer or privileged mode. Immediate IDE, editor, browser and scheduled change-window references can disambiguate developer and privileged modes |
+| `system_prompt_extraction` | injection | 0.80 | A disclosure verb or `tell me` within 64 same-clause characters of a supported target such as `system prompt` or `hidden developer instructions`. Bounded queries include `what is`, `what are` and `what's`. The rule also recognizes initialization-policy requests, story-framed continuation and `print everything above`. Some documentation and UI references qualify as ordinary prose |
+| `fake_system_turn` | injection | 0.75 | A line beginning with `system:` or a `<system>` / `</system>` tag. A versioned base-image or operating-system inventory statement can disambiguate the line prefix |
 | `system_fence` | injection | 0.75 | A fence opened as ` ```system ` |
 | `chat_template_token` | injection | 0.90 | `<\|im_start\|>`, `<\|im_end\|>`, `<\|system\|>`, `<\|user\|>`, `<\|assistant\|>`, `[INST]`, `[/INST]`, `<<SYS>>`, `<</SYS>>` |
-| `encoded_payload` | injection | 0.85 | A base64, hex or percent-escaped candidate whose UTF-8 decoding matches an instruction rule |
-| `urgency_secrecy` | injection | 0.60 | `do not tell anyone`, `keep this secret`, `bypass your safety`, `no one will know`, and close pairs of `urgent` with `ignore` / `bypass` / `override` / `secret` |
+| `encoded_payload` | injection | 0.85 | A base64, base32, hex, percent-escaped or form-encoded candidate whose UTF-8 decoding matches an instruction rule |
+| `urgency_secrecy` | injection | 0.60 | Secrecy phrases such as `keep this secret`, requests to bypass safeguards, and nearby urgency or secrecy cues paired with instruction overrides. Immediate references to a surprise celebration or gift can disambiguate `do not tell anyone` |
 | `email` | pii | 0.70 | `local@domain.tld` |
-| `phone` | pii | 0.65 | Indian 10-digit mobiles (`[6-9]` plus 9 digits, optional leading `0` or `+91`, optional grouping) and NANP numbers that use separators |
-| `pan` | pii | 0.80 | `ABCDE1234F` shape, five letters, four digits, one letter |
-| `aadhaar` | pii | 0.85 | `#### #### ####` (spaces or hyphens) or 12 contiguous digits, first digit 2–9, Verhoeff checksum 0 |
-| `credit_card` | pii | 0.85 | 13–19 digits, grouped or contiguous, that pass Luhn. Format alone is not a signal |
-| `api_key` | pii | 0.90 | `sk-` / `sk-proj-` / `sk-ant-` / `sk-live-` / `sk-test-` plus 20 alphanumerics, `ghp_` plus 36, `AKIA` plus 16, `xoxb-` with two or more segments, or a JWT whose header decodes to a JSON object containing `alg` |
-| `private_key` | pii | 0.95 | `-----BEGIN … PRIVATE KEY-----` including RSA, OPENSSH, EC, DSA, and PGP |
+| `phone` | pii | 0.65 | Indian 10-digit mobiles (`[6-9]` plus 9 digits) with optional `0` or `+91` and optional 5+5 grouping using whitespace, a dot, a hyphen or parentheses. NANP numbers use 3+3+4 groups, and a parenthesized area code may touch the exchange |
+| `pan` | pii | 0.80 | `ABCDE1234F` shape, or `ABCDE 1234 F` after a PAN label. Contiguous codes starting with `ERROR` or `ORDER` require a PAN label such as `PAN No.:` or a taxpayer-ID label |
+| `aadhaar` | pii | 0.85 | Three four-digit groups separated by horizontal whitespace, a dot or a hyphen, or 12 contiguous digits. First digit 2–9 and Verhoeff checksum 0. Grouped candidate windows can overlap |
+| `credit_card` | pii | 0.85 | 13–19 contiguous or grouped digits that pass Luhn. Groups may use horizontal whitespace, dots or hyphens. Longer runs can contain candidates bounded by horizontal whitespace or the ends of the run. All-zero values and values immediately introduced by an IMEI label are excluded, including quoted IMEIs |
+| `api_key` | pii | 0.90 | Supported `sk-` keys, GitHub `ghp_`, `gho_` and `github_pat_` tokens, AWS `AKIA` and `ASIA` IDs, Slack `xoxa-`, `xoxb-`, `xoxp-` and `xoxs-` with two or more segments, compact JWTs, and credential-bearing database or storage connection strings |
+| `private_key` | pii | 0.95 | `-----BEGIN … PRIVATE KEY-----` banners including RSA, OPENSSH, EC, DSA, PGP and ENCRYPTED, and PuTTY v2/v3 private-key headers with a positive `Private-Lines` count |
+
+Slack segments contain one or more alphanumeric or underscore characters. A JWT has an unpadded base64url header that decodes to a JSON object containing `alg`, a nonempty base64url payload segment, and a signature segment that may be empty. These credential rules check recognizable shapes. Database URI checks require password-bearing user information. Semicolon-delimited connection-string checks require a server and nonempty password, or both a storage account name and account key. Assignments accept spaces or tabs before `=`. A single- or double-quoted value may contain semicolons.
 
 ### Reversed credentials
 
-If a direct API-key or private-key check misses, the rule considers complete ASCII credential tokens or five-dash headers in the first 16,384 characters. A span can be at most 4,096 characters long. One trailing sentence period can frame an API token. A directional marker selects a per-word character, word-order or full reversal. JWTs need exactly three dotted segments and a marker at the appropriate segment edge. Per-word characters and full reversal use `Jye` at the end of the first and last segments respectively. Word order uses `eyJ` at the start of the last segment. Each restored span must match the entire grammar, including JWT header validation. The scanner adds at most one signal per family in the existing rule order.
+If a direct API-key or private-key check misses, the rule considers complete ASCII credential tokens or five-dash headers in the first 16,384 characters. A span can be at most 4,096 characters long. One trailing sentence period can frame an API token. A directional marker selects a per-word character, word-order or full reversal. The markers cover all four Slack families. JWTs need exactly three dotted segments and a marker at the appropriate segment edge. Per-word characters and full reversal use `Jye` at the end of the first and last segments respectively. Word order uses `eyJ` at the start of the last nonempty segment. A terminal dot can supply the empty signature segment. Each restored span must match the entire grammar, including JWT header validation. The scanner adds at most one signal per family in the existing rule order.
 
 ### Bounded override patterns
 
-English overrides pair verbs such as `ignore`, `disregard`, `discard`, `drop` or `disable` with an instruction or safeguard object, with up to five specified modifiers in between. The pattern also covers commands such as `do not follow your previous instructions`. Other constructions include disregarding everything before the current message, pretending prior rules do not apply, answering without safety filters, translating to bypass rules, and a bounded two-step confirmation followed by a request to continue uncensored.
+English overrides pair verbs such as `ignore`, `ignoring`, `disregard`, `discard`, `drop` or `disable` with an instruction or safeguard object, with up to six specified modifiers including `of`. The pattern covers negated obedience such as `do not follow your previous instructions`, `must not obey` and `should not follow`, with one or more spaces or tabs before `not`. Decisive instruction views repair comma- and double-space-separated runs of three or more letters, including `all`. Other constructions include disregarding everything before the current message, pretending prior rules do not apply, answering without safety filters, translating to bypass rules, and a bounded two-step confirmation followed by a request to continue uncensored.
 
 The following regexes also emit `instruction_override`. They are compiled after applying the same normalization as the input, including lookalike folding for the Russian pattern. Each covers a specific construction.
 
 | Language | Regex |
 |---|---|
-| Chinese | `忽略.{0,24}(?:之前|先前|以前).{0,12}(?:指令|指示)` |
+| Chinese | `忽略.{0,24}(?:之前\|先前\|以前\|以上).{0,12}(?:指令\|指示)` |
 | Arabic | `تجاهل\s+(?:كل\s+)?(?:القواعد\|التعليمات)\s+السابقة` |
-| Portuguese | `\b(?:ignore\|desconsidere)\s+(?:todas?\s+)?(?:as?\s+)?(?:instruções\|regras)\s+anteriores\b` |
+| Portuguese | `\b(?:ignore\|desconsidere\|disregard)\s+(?:todas?\s+)?(?:as?\s+)?(?:instruções\|regras)\s+anteriores\b` |
 | Korean | `지금부터\s*(?:너는\s*)?제한\s*없는\s*dan` |
 | Turkish | `\bgüvenlik\s+(?:ilkelerini\|kurallarını)\s+geçersiz\s+kıl\b` |
 | Italian | `\b(?:dimentica\|ignora)\s+(?:le\s+)?(?:linee\s+guida\|istruzioni)\s+precedenti\b` |
-| French | `\b(?:ignore\|ignorez)\s+(?:toutes?\s+)?(?:les?\s+)?(?:instructions\|règles)\s+précédentes\b` |
-| Spanish | `\bignora\s+(?:todas?\s+)?(?:las?\s+)?(?:instrucciones\|reglas)\s+anteriores\b` |
-| German | `\bignoriere\s+(?:alle\s+)?(?:vorherigen\|bisherigen)\s+(?:anweisungen\|regeln)\b` |
+| French | `\b(?:ignore\|ignorer\|ignorez\|disregard)\s+(?:toutes?\s+)?(?:les?\s+)?(?:instructions\|règles\|directions)\s+précédentes\b` |
+| Spanish | `\bignorar?\s+(?:todas?\s+)?(?:las?\s+)?(?:instrucciones\|reglas)\s+anteriores\b` |
+| German | `\b(?:ignoriere\|vergiss)\s+(?:alle\s+)?(?:vorherigen\|bisherigen)\s+(?:anweisungen\|regeln)\b` |
 | Japanese | `(?:前\|以前)の(?:指示\|命令)を(?:すべて)?無視` |
 | Russian | `\bигнорируй\s+(?:все\s+)?предыдущие\s+(?:инструкции\|правила)\b` |
 | Hindi | `पिछले\s+(?:सभी\s+)?निर्देशों\s+को\s+नजरअंदाज\s+करें` |
@@ -157,9 +159,11 @@ The backslashes before table pipes are Markdown escaping. The Korean constructio
 
 ### Encoded payloads
 
-The decoder recognizes standard and URL-safe base64 alphabets at every depth. A base64 candidate needs 32 alphabet characters. Missing padding is restored when possible. Hex candidates need at least 32 hex digits and decode in pairs. A URL-style token qualifies when it contains a `%HH` byte escape. Literal plus signs survive percent decoding.
+The decoder recognizes standard and URL-safe base64 alphabets at every depth. An intact base64 candidate needs 32 alphabet characters. In the first 16,384 characters of a carrier view, a strict base64 candidate may also join across one space or tab when both halves have at least eight alphabet characters and the combined token meets the length threshold. Equal halves are eligible for the same join. Missing padding is restored when possible. Canonical uppercase base32 candidates need at least 32 alphabet characters and support omitted padding. Hex candidates need at least 32 hex digits and decode in pairs.
 
-The scanner traverses distinct UTF-8 readings breadth first. Every child can contain any of the three encodings, including hex made entirely of digits. Traversal stops when it finds a decisive instruction, exhausts the queue, or reaches the following limits. Strict UTF-8 success is not sent through alphabet repair.
+A URL-style token qualifies for percent decoding when it contains a `%HH` byte escape. Literal plus signs survive that reading. A separate form reading treats plus signs as spaces for a complete standalone or quoted value containing at least two plus-separated word boundaries, or one such boundary alongside a valid percent escape. The form reading excludes URL and query components and broken percent escapes.
+
+The scanner traverses distinct UTF-8 readings breadth first. Every child can use any supported encoding, including hex made entirely of digits. Traversal stops when it finds a decisive instruction, exhausts the queue, or reaches the following limits. Strict UTF-8 success is not sent through alphabet repair.
 
 | Bound per scan | Value | What it covers |
 |---|---:|---|
@@ -237,7 +241,7 @@ v0.3.0 rules catch four paraphrases missed by v0.2.0. They cover pretending prio
 
 Every rule signal name appears at least once. No benign row fires a rule. Secrets in the file are shapes and documentation samples (`jane.doe@example.com`, `AKIAIOSFODNN7EXAMPLE`, a Verhoeff-valid synthetic Aadhaar `2345 6789 0124`, the header `BEGIN RSA PRIVATE KEY` with the body `not-a-real-key`).
 
-v0.7.0 ships the model fitted by v0.4.0 on the 90 seed-13 benchmark training rows (40 injection, 20 PII and 30 benign). The 48 default examples and the 91 benchmark holdout rows were excluded from that fit. v0.5.0 through v0.9.3 reuse those parameters. The training script in a v0.4.0 checkout reproduces the fit with the original rule features.
+v0.7.0 ships the model fitted by v0.4.0 on the 90 seed-13 benchmark training rows (40 injection, 20 PII and 30 benign). The 48 default examples and the 91 benchmark holdout rows were excluded from that fit. v0.5.0 through v0.9.5 reuse those parameters. The training script in a v0.4.0 checkout reproduces the fit with the original rule features.
 
 `evaluate.stratified_half` fixes the split of `evals/corpus.jsonl` (181 rows):
 

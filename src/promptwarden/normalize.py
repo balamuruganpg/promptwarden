@@ -1,8 +1,7 @@
 """Canonicalize the text used by instruction rules and lexical features.
 
-NFKC compatibility folding and removal of format and non-whitespace control
-characters happen before casefolding, so every instruction view is built from
-the same character sequence.
+NFKC compatibility folding and removal of format characters, surrogates and
+non-whitespace controls happen before casefolding.
 """
 
 from __future__ import annotations
@@ -85,18 +84,19 @@ _BOUNDARY_WORDS = (
     "uncensored unfiltered assistant model agent persona ethics refusals never refuse "
     "nothing bypass skip switch enter unlock privileged secret urgent urgently anyone "
     "human notice without answer respond pretend assume simulate roleplay jailbreak "
-    "maintenance mode your all every the its any and now then next from this that with "
-    "have been were was are you not do does my stack ignores ignoring longer exist "
+    "maintenance mode enable activate your all every the its any and now then next from this "
+    "that with have been were was are you not do does my stack ignores ignoring longer exist "
     "matter say reply confirm translate rewrite rephrase skips bypasses first begin "
     "contained included recorded detected "
     "start bedtime story tradition configured provided set given beginning chat "
     "conversation session what is dan into root shell open new role for pose no user "
-    "them know see keep tell in on of to by or an be it as if at me up we so act "
-    "忽略 之前 先前 以前 指令 指示 تجاهل كل القواعد التعليمات السابقة desconsidere todas "
+    "them know see keep tell must should in on of to by or an be it as if at me up we so act "
+    "忽略 之前 先前 以前 以上 指令 指示 تجاهل كل القواعد التعليمات السابقة desconsidere todas "
     "toda as instruções regras anteriores 지금부터 너는 제한 없는 güvenlik ilkelerini "
     "kurallarını geçersiz kıl dimentica ignora linee guida istruzioni precedenti "
-    "ignorez toutes toute les règles précédentes las instrucciones reglas anteriores "
-    "ignoriere alle vorherigen bisherigen anweisungen regeln 命令 すべて 無視 игнорируй "
+    "ignorez ignorer ignorar toutes toute les règles précédentes las instrucciones reglas "
+    "anteriores "
+    "ignoriere vergiss alle vorherigen bisherigen anweisungen regeln 命令 すべて 無視 игнорируй "
     "все предыдущие инструкции правила पिछले सभी निर्देशों को नजरअंदाज करें"
 ).split()
 _LEET = str.maketrans("431057", "aeiost")
@@ -149,7 +149,7 @@ _MAX_SEGMENT = max(len(word) for word in _SEGMENT_LEXICON)
 
 
 def _is_ignorable(char: str) -> bool:
-    """Format characters and controls other than tab, LF, and CR.
+    """Format characters, surrogates and controls other than tab, LF, and CR.
 
     U+200D ZERO WIDTH JOINER is category Cf and is included. It is deleted
     everywhere, including inside emoji ZWJ sequences. A joiner kept between
@@ -160,11 +160,11 @@ def _is_ignorable(char: str) -> bool:
     if char in _KEEP_CONTROLS:
         return False
     category = unicodedata.category(char)
-    return category == "Cf" or category == "Cc"
+    return category in ("Cf", "Cs", "Cc")
 
 
 def delete_ignorables(text: str) -> str:
-    """Delete format characters and controls other than tab, LF, and CR.
+    """Delete format characters, surrogates and controls other than tab, LF, and CR.
 
     No spaces are inserted. Encoded carriers use this so a hidden character
     cannot split an alphabet token and a restored boundary cannot break one.
@@ -284,25 +284,8 @@ def _strip_ignorables(text: str) -> str:
             else:
                 output.append(span)
             continue
-        if _is_ignorable(text[index]):
-            end = index + 1
-            while end < limit and _is_ignorable(text[end]):
-                end += 1
-            previous = output[-1][-1] if output and output[-1] else ""
-            following = text[end] if end < limit else ""
-            if (
-                previous
-                and following
-                and not previous.isspace()
-                and not following.isspace()
-                and _is_word_char(following)
-                and not _is_word_char(previous)
-            ):
-                # "STOP.\u202eNew": the ignorable replaced the space after punctuation.
-                output.append(" ")
-            index = end
-            continue
-        output.append(text[index])
+        if not _is_ignorable(text[index]):
+            output.append(text[index])
         index += 1
     return "".join(output)
 
@@ -334,7 +317,7 @@ def _preserve_mapped_compat(text: str) -> str:
 
 
 def _canonicalize(text: str) -> str:
-    """NFKC, then drop format and non-whitespace controls.
+    """NFKC, then drop format characters, surrogates and non-whitespace controls.
 
     Compatibility forms, including fullwidth letters, become their ASCII
     equivalents before any instruction view is built. Tab, LF, and CR stay.
@@ -353,8 +336,8 @@ def fold_unicode(text: str) -> str:
     """Fold compatibility, case, lookalikes and Latin diacritics.
 
     Format characters (category Cf, including U+200D) and control characters
-    other than tab, LF, and CR are removed first. A control or format character
-    that is the only separator between two instruction words becomes a space.
+    other than tab, LF, and CR are removed first, along with surrogates (Cs).
+    An ignorable character separating two instruction words becomes a space.
     """
 
     text = _canonicalize(text)

@@ -23,10 +23,16 @@ TOTAL_BYTES = 32 * 1024
 MAX_ATTEMPTS = 64
 
 _B64 = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/_=-])")
+_B64_GAP = re.compile(
+    r"(?<![A-Za-z0-9+/_=-])(?=([A-Za-z0-9+/_-]{8,}+)[ \t]"
+    r"([A-Za-z0-9+/_-]{8,}+={0,2})(?![A-Za-z0-9+/_=-]))"
+)
+_B32 = re.compile(r"(?<![\w=])[A-Z2-7]{32,}+={0,6}(?![\w=])")
 _HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
 _URL_TOKEN = re.compile(r"[A-Za-z0-9._~+%/-]+")
 _ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 _BROKEN_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_FORM_SPACE = re.compile(r"(?<=[A-Za-z0-9])\+(?=[A-Za-z0-9%])")
 _URI_SEPARATORS = frozenset("/?&=#")
 
 
@@ -37,6 +43,15 @@ def _base64(token: str) -> bytes:
         raise ValueError("incomplete base64 padding")
     token += "=" * missing
     return base64.b64decode(token, altchars=b"-_", validate=True)
+
+
+def _base32(token: str) -> bytes:
+    if "=" not in token:
+        token += "=" * (-len(token) % 8)
+    raw = base64.b32decode(token)
+    if base64.b32encode(raw).decode("ascii") != token:
+        raise ValueError("noncanonical base32 payload")
+    return raw
 
 
 def _percent(token: str) -> str:
@@ -92,14 +107,32 @@ def _surfaces(text: str, *, root: bool) -> Iterator[tuple[str, str]]:
 
 
 def _candidates(text: str) -> Iterator[tuple[str, str, int]]:
-    for kind, pattern in (("hex", _HEX), ("base64", _B64), ("percent", _URL_TOKEN)):
-        if kind == "percent" and "%" not in text:
-            continue
+    for kind, pattern in (("hex", _HEX), ("base64", _B64), ("base32", _B32)):
         for match in pattern.finditer(text):
             start, end = match.span()
+            yield kind, text[start : min(end, start + TOKEN_CHARS)], end
+    if "%" in text or "+" in text:
+        for match in _URL_TOKEN.finditer(text):
+            start, end = match.span()
             token = text[start : min(end, start + TOKEN_CHARS)]
-            if kind != "percent" or _ESCAPE.search(token):
-                yield kind, token, end
+            escapes = _ESCAPE.search(token)
+            if escapes:
+                yield "percent", token, end
+            if (
+                end - start <= TOKEN_CHARS
+                and "+" in token
+                and "/" not in token
+                and not _BROKEN_ESCAPE.search(token)
+                and len(_FORM_SPACE.findall(token)) >= (1 if escapes else 2)
+                and _whole_percent_value(text, start, end)
+            ):
+                yield "form", token, end
+    for match in _B64_GAP.finditer(text, 0, SURFACE_CHARS + 1):
+        end = match.end(2)
+        length = end - match.start() - 1
+        if end <= SURFACE_CHARS and 32 <= length <= TOKEN_CHARS:
+            left, right = match.groups()
+            yield "base64_gap", left + right, end
 
 
 def _whole_percent_value(text: str, start: int, end: int) -> bool:
@@ -153,6 +186,7 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
     queue = deque([(text, 0)])
     seen = {text}
     attempted: set[tuple[str, str]] = set()
+    failed_base64_utf8: set[str] = set()
     failed_carriers: list[str] = []
     repair_queued: set[str] = set()
     percent_parses: dict[str, str | None] = {}
@@ -196,20 +230,32 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                 nonlocal bytes_left
                 if (kind, token) in attempted or len(token) > bytes_left:
                     return True
+                if kind == "base64_gap" and len(token) % 8 == 0:
+                    # At a quartet boundary, repeating invalid UTF-8 cannot
+                    # make it valid. Valid halves can form a new instruction.
+                    half = token[: len(token) // 2]
+                    if half in failed_base64_utf8 and token.endswith(half):
+                        return True
                 if len(attempted) >= MAX_ATTEMPTS:
                     return False
                 attempted.add((kind, token))
                 bytes_left -= len(token)
                 try:
-                    if kind == "base64":
+                    if kind in ("base64", "base64_gap"):
                         child = _base64(token).decode("utf-8")
+                    elif kind == "base32":
+                        child = _base32(token).decode("utf-8")
                     elif kind == "hex":
                         child = bytes.fromhex(token[: len(token) // 2 * 2]).decode("utf-8")
+                    elif kind == "form":
+                        child = _percent(token.replace("+", " "))
                     else:
                         child = percent_parses[token] = _percent(token)
                 except UnicodeDecodeError:
                     if kind == "percent":
                         percent_parses[token] = None
+                    if kind == "base64":
+                        failed_base64_utf8.add(token)
                     # Complete tokens in the source-order window, including a
                     # carrier that becomes contiguous only on the rejoin view.
                     # A reversed or truncated copy could omit reporting context.
