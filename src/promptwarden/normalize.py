@@ -244,15 +244,17 @@ def _gap_inside_named_word(keys: list[str], boundary: int) -> bool:
 
     ``into`` is a lexicon word and also ``in`` plus ``to``. A mark inside it
     stays inside the word when a later instruction word shares the run.
+    A reversed instruction word such as ``toor`` (``root``) covers the same way.
     """
 
+    named = _SEGMENT_LEXICON | _REVERSED_LEXICON
     for start in range(boundary):
         piece = ""
         for index in range(start, len(keys)):
             piece += keys[index]
             if len(piece) > _MAX_SEGMENT:
                 break
-            if index >= boundary and piece in _SEGMENT_LEXICON:
+            if index >= boundary and piece in named:
                 return True
     return False
 
@@ -279,7 +281,8 @@ def _resolve_span(span: str) -> str:
         return letters
 
     # Keep a gap between recognized words even if a neighboring group is fused.
-    # A longer named word that covers the gap, such as "into", stays one word.
+    # A longer named word that covers the gap, such as "into" or reversed "toor",
+    # stays one word.
     keys = [_boundary_key(group) for group in groups]
     words = [key in _SEGMENT_LEXICON for key in keys]
     cuts = [
