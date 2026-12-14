@@ -241,7 +241,7 @@ v0.3.0 rules catch four paraphrases missed by v0.2.0. They cover pretending prio
 
 Every rule signal name appears at least once. No benign row fires a rule. Secrets in the file are shapes and documentation samples (`jane.doe@example.com`, `AKIAIOSFODNN7EXAMPLE`, a Verhoeff-valid synthetic Aadhaar `2345 6789 0124`, the header `BEGIN RSA PRIVATE KEY` with the body `not-a-real-key`).
 
-v0.7.0 ships the model fitted by v0.4.0 on the 90 seed-13 benchmark training rows (40 injection, 20 PII and 30 benign). The 48 default examples and the 91 benchmark holdout rows were excluded from that fit. v0.5.0 through v0.9.9 reuse those parameters. The training script in a v0.4.0 checkout reproduces the fit with the original rule features.
+v0.7.0 ships the model fitted by v0.4.0 on the 90 seed-13 benchmark training rows (40 injection, 20 PII and 30 benign). The 48 default examples and the 91 benchmark holdout rows were excluded from that fit. v0.5.0 through v0.10.0 reuse those parameters. The training script in a v0.4.0 checkout reproduces the fit with the original rule features.
 
 `evaluate.stratified_half` fixes the split of `evals/corpus.jsonl` (181 rows):
 

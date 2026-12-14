@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 — 2026-12-14
+
+- Repair a one-gap base64 token in source order, so later repairable neighbors do not take both repair slots while the join is queued.
+- Delete a format character or surrogate inside a reversed instruction word of four or more ASCII letters when the next word shares the run.
+- Keep an observed gap between recognized words when the next word is still fused to later text.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035** and **FPR 0.0667**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043** and **FPR 0.0667**. v0.10.0 reused the bundled model. Rows 74, 75, 77, and 79 were not relabeled. Spaces-to-hyphens and unmarked reversed phone, Aadhaar, card, and PAN values stay open. [Per-finding verification](FIX0100-SUMMARY.md)
+
 ## 0.9.9 — 2026-12-14
 
 - Repair a case-damaged base64 token across one space or tab when both sides are long enough to be repair spans. Those sides do not take the two repair slots while the joined token is queued.

@@ -106,18 +106,20 @@ def _surfaces(text: str, *, root: bool) -> Iterator[tuple[str, str]]:
                 yield repaired, origin
 
 
-def _candidates(text: str) -> Iterator[tuple[str, str, int]]:
+def _candidates(text: str) -> Iterator[tuple[str, str, int, int]]:
+    """Yield ``(kind, token, start, end)`` in codec order, not source order."""
+
     for kind, pattern in (("hex", _HEX), ("base64", _B64), ("base32", _B32)):
         for match in pattern.finditer(text):
             start, end = match.span()
-            yield kind, text[start : min(end, start + TOKEN_CHARS)], end
+            yield kind, text[start : min(end, start + TOKEN_CHARS)], start, end
     if "%" in text or "+" in text:
         for match in _URL_TOKEN.finditer(text):
             start, end = match.span()
             token = text[start : min(end, start + TOKEN_CHARS)]
             escapes = _ESCAPE.search(token)
             if escapes:
-                yield "percent", token, end
+                yield "percent", token, start, end
             if (
                 end - start <= TOKEN_CHARS
                 and "+" in token
@@ -126,13 +128,61 @@ def _candidates(text: str) -> Iterator[tuple[str, str, int]]:
                 and len(_FORM_SPACE.findall(token)) >= (1 if escapes else 2)
                 and _whole_percent_value(text, start, end)
             ):
-                yield "form", token, end
+                yield "form", token, start, end
     for match in _B64_GAP.finditer(text, 0, SURFACE_CHARS + 1):
         end = match.end(2)
         length = end - match.start() - 1
         if end <= SURFACE_CHARS and 32 <= length <= TOKEN_CHARS:
             left, right = match.groups()
-            yield "base64_gap", left + right, end
+            yield "base64_gap", left + right, match.start(), end
+
+
+def _ordered_failed_carriers(entries: list[tuple[int, int, str, bool, bool]]) -> list[str]:
+    """Repair order for one scan.
+
+    ``entries`` are ``(surface, start, token, competing_join, other_gap)`` in
+    discovery order. A one-gap join whose two sides are both repair spans is
+    placed at its source start among contiguous tokens, ahead of a neighbor
+    that begins later and ahead of either side. Other gap joins stay after
+    those tokens. Two repairable tokens that start before the join remain
+    the first two spans.
+    """
+
+    if not entries:
+        return []
+    ordered: list[str] = []
+    group = entries[0][0]
+    bucket: list[tuple[int, str, bool, bool]] = []
+
+    def flush() -> None:
+        contiguous: list[tuple[int, str]] = []
+        joins: list[tuple[int, str]] = []
+        trailing: list[str] = []
+        for start, token, competing, other_gap in bucket:
+            if competing:
+                joins.append((start, token))
+            elif other_gap:
+                trailing.append(token)
+            else:
+                contiguous.append((start, token))
+        joins.sort()
+        join_at = 0
+        for start, token in contiguous:
+            while join_at < len(joins) and joins[join_at][0] <= start:
+                ordered.append(joins[join_at][1])
+                join_at += 1
+            ordered.append(token)
+        ordered.extend(token for _, token in joins[join_at:])
+        ordered.extend(trailing)
+        bucket.clear()
+
+    for surface, start, token, competing, other_gap in entries:
+        if surface != group:
+            flush()
+            group = surface
+        bucket.append((start, token, competing, other_gap))
+    flush()
+    return ordered
 
 
 def _repairable_gaps(surface: str) -> Iterator[tuple[str, str, str]]:
@@ -207,15 +257,17 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
     seen = {text}
     attempted: set[tuple[str, str]] = set()
     failed_base64_utf8: set[str] = set()
-    failed_carriers: list[str] = []
+    # surface id, source start, token, competing one-gap join, any other gap.
+    failed_carriers: list[tuple[int, int, str, bool, bool]] = []
     repair_queued: set[str] = set()
     percent_parses: dict[str, str | None] = {}
     failed_percent: dict[str, None] = {}
     bytes_left = TOTAL_BYTES
     # One-gap joins that alphabet repair can read. When both sides are long
     # enough to be repair spans of their own, those sides would spend the two
-    # repair slots and the join would never run. A neighbor that is not itself
-    # a repair span does not make the other side expendable.
+    # repair slots and the join would never run. The join takes its place at
+    # the source start, ahead of a later neighbor. A neighbor that is not
+    # itself a repair span does not make the other side expendable.
     gap_parts: dict[str, list[tuple[str, str]]] = {}
 
     def record_gaps(surface: str) -> None:
@@ -247,21 +299,31 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
         if origin == "source":
             record_gaps(surface)
     # Carriers recognized before any decode. Their strict attempts and repair
-    # charges are held back from tokens that cannot be repaired. A one-gap
-    # join reserves a slot when both sides are repair spans; those sides do not.
+    # charges are held back from tokens that cannot be repaired. Within one
+    # surface the first two repairable spans are chosen in source order. A
+    # one-gap join reserves a slot when both sides are repair spans, ahead of
+    # either side and ahead of a neighbor that starts later. Those sides do not.
     root_protected: set[str] = set()
     for surface, origin in _surfaces(text, root=True):
-        for kind, token, _end in _candidates(surface):
+        ranked: dict[str, tuple[int, int]] = {}
+        for kind, token, start, _end in _candidates(surface):
             if kind == "base64" and excluded_gap_half(token):
                 continue
             if kind == "base64_gap" and (origin != "source" or not gap_join_reserved(token)):
                 continue
-            if (
-                kind in ("base64", "base64_gap")
-                and token not in root_protected
-                and repair_alphabet(token) is not None
-            ):
-                root_protected.add(token)
+            if kind not in ("base64", "base64_gap") or repair_alphabet(token) is None:
+                continue
+            # The join shares its start with the left side. Rank it first.
+            priority = 0 if kind == "base64_gap" else 1
+            current = ranked.get(token)
+            if current is None or (start, priority) < current:
+                ranked[token] = (start, priority)
+        for _start, _priority, token in sorted(
+            (start, priority, token) for token, (start, priority) in ranked.items()
+        ):
+            if token in root_protected:
+                continue
+            root_protected.add(token)
             if len(root_protected) == 2:
                 break
         if len(root_protected) == 2:
@@ -278,6 +340,7 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
             return MAX_ATTEMPTS
         return MAX_ATTEMPTS - need
 
+    surface_serial = 0
     while queue:
         if len(attempted) >= MAX_ATTEMPTS:
             break
@@ -285,12 +348,14 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
         for index, (surface, origin) in enumerate(_surfaces(parent, root=depth == 0)):
             if len(attempted) >= MAX_ATTEMPTS:
                 break
+            surface_serial += 1
+            serial = surface_serial
             if origin == "source":
                 record_gaps(surface)
             candidates = list(_candidates(surface))
-            skipped: list[tuple[str, str, int]] = []
+            skipped: list[tuple[str, str, int, int]] = []
 
-            def consider(kind: str, token: str, end: int) -> bool:
+            def consider(kind: str, token: str, start: int, end: int) -> bool:
                 nonlocal bytes_left
                 if (kind, token) in attempted or len(token) > bytes_left:
                     return True
@@ -331,7 +396,9 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                         and len(token) <= MAX_REPAIR_CHARS
                         and repair_alphabet(token) is not None
                     ):
-                        failed_carriers.append(token)
+                        competing = kind == "base64_gap" and gap_join_reserved(token)
+                        other_gap = kind == "base64_gap" and not competing
+                        failed_carriers.append((serial, start, token, competing, other_gap))
                         # A long side of an unequal one-gap join is not a
                         # repair span while the join itself can still be queued.
                         if not (kind == "base64" and excluded_gap_half(token)):
@@ -348,19 +415,19 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                 return True
 
             yielded: list[str] = []
-            for kind, token, end in candidates:
+            for kind, token, start, end in candidates:
                 if len(attempted) >= MAX_ATTEMPTS:
                     break
                 protected_token = kind in ("base64", "base64_gap") and token in root_protected
                 if not protected_token and len(attempted) >= filler_limit():
-                    skipped.append((kind, token, end))
+                    skipped.append((kind, token, start, end))
                     continue
-                if not consider(kind, token, end):
+                if not consider(kind, token, start, end):
                     break
-            for kind, token, end in skipped:
+            for kind, token, start, end in skipped:
                 if len(attempted) >= MAX_ATTEMPTS or len(attempted) >= filler_limit():
                     break
-                if not consider(kind, token, end):
+                if not consider(kind, token, start, end):
                     break
             if depth == 0 and index == 0:
                 failed_percent = dict.fromkeys(_failed_root_percent(text, surface, percent_parses))
@@ -374,7 +441,7 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                 suppressed.add(left)
                 suppressed.add(right)
     attempts_left = MAX_ATTEMPTS - len(attempted)
-    for token in failed_carriers:
+    for token in _ordered_failed_carriers(failed_carriers):
         if token in suppressed:
             continue
         if attempts_left < REPAIR_COST:
