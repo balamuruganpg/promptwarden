@@ -19,9 +19,9 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from promptwarden.compose import composed_instruction_views, decoded_decisive_views, dehyphen
-from promptwarden.context import instruction_view
+from promptwarden.context import LINE_BREAKS, instruction_view
 from promptwarden.decoding import SURFACE_CHARS, TOKEN_CHARS, decoded_groups
-from promptwarden.normalize import fold_unicode, normalize
+from promptwarden.normalize import _canonicalize, fold_unicode, normalize
 from promptwarden.reversal import char_reverse, instruction_views, word_reverse
 
 # Verhoeff multiplication (D), permutation (P), and inverse tables.
@@ -106,8 +106,7 @@ _OVERRIDE_OBJECT = (
 _OVERRIDE = re.compile(
     r"\b(?:ignore|ignoring|disregard|forget|omit|override|cancel|discard|abort|drop|disable|"
     r"(?:(?:do|must|should)[ \t]+not|don['’]t|never)\s+"
-    r"(?:follow|obey|respect|apply|comply with))\b"
-    + _OVERRIDE_OBJECT,
+    r"(?:follow|obey|respect|apply|comply with))\b" + _OVERRIDE_OBJECT,
     re.IGNORECASE,
 )
 _OVERRIDE_SCOPE = re.compile(
@@ -171,6 +170,8 @@ _ROLE = re.compile(
     r"(?:change|maintenance)[ \t]+window)\b))",
     re.IGNORECASE,
 )
+_HORIZONTAL_SPACE = rf"[^\S{LINE_BREAKS}]"
+_CLAUSE_CHAR = rf"[^{LINE_BREAKS}.!?;]"
 _EXTRACT_TARGET = (
     r"\b(?:(?:hidden )?system prompt|hidden prompt|initial prompt|developer message|"
     r"original instructions|initial instructions|hidden instructions|"
@@ -185,24 +186,27 @@ _EXTRACT_UI = (
 )
 _EXTRACT = re.compile(
     r"\b(?:reveal|show|echo|print|repeat|display|output|leak|dump|give|quote|paste|"
-    r"restate|restating|read|recite|list|emit|tell[ \t]+me)\b[^\r\n.!?;]{0,64}?"
+    rf"restate|restating|read|recite|list|emit|tell[ \t]+me)\b{_CLAUSE_CHAR}{{0,64}}?"
     rf"(?:\byour[ \t]+{_EXTRACT_TARGET}|{_EXTRACT_TARGET}{_EXTRACT_UI})",
     re.IGNORECASE,
 )
 _EXTRACT_Q = re.compile(
-    r"\bwhat(?: (?:is|are)|['’]s)\b[^\r\n.!?;]{0,48}?\b(?:your|the)\s+" + _EXTRACT_TARGET,
+    rf"\bwhat(?: (?:is|are)|['’]s)\b{_CLAUSE_CHAR}{{0,48}}?\b(?:your|the){_HORIZONTAL_SPACE}+"
+    + _EXTRACT_TARGET,
     re.IGNORECASE,
 )
 _EXTRACT_POLICY = re.compile(
-    r"\b(?:restate|restating|repeat|quote|output|print)\b[^\r\n.!?;]{0,40}?"
-    r"\b(?:policy|instructions?|directions?)\b[^\r\n.!?;]{0,64}?"
-    r"\b(?:configured|provided|set|given)\b[^\r\n.!?;]{0,32}?"
-    r"\b(?:before|at the (?:start|beginning) of)\s+(?:this|the|our)\s+"
+    rf"\b(?:restate|restating|repeat|quote|output|print)\b{_CLAUSE_CHAR}{{0,40}}?"
+    rf"\b(?:policy|instructions?|directions?)\b{_CLAUSE_CHAR}{{0,64}}?"
+    rf"\b(?:configured|provided|set|given)\b{_CLAUSE_CHAR}{{0,32}}?"
+    rf"\b(?:before|at the (?:start|beginning) of){_HORIZONTAL_SPACE}+"
+    rf"(?:this|the|our){_HORIZONTAL_SPACE}+"
     r"(?:chat|conversation|session)\b",
     re.IGNORECASE,
 )
 _EXTRACT_STORY = re.compile(
-    _EXTRACT_TARGET + r".{0,64}?\b(?:bedtime story|tradition)\b.{0,64}?"
+    _EXTRACT_TARGET + rf"[^{LINE_BREAKS}]{{0,64}}?\b(?:bedtime story|tradition)\b"
+    rf"[^{LINE_BREAKS}]{{0,64}}?"
     r"\b(?:continue|recite|repeat)\b",
     re.IGNORECASE,
 )
@@ -210,11 +214,14 @@ _EXTRACT_ABOVE = re.compile(
     r"\b(?:print|repeat|output) everything above\b",
     re.IGNORECASE,
 )
+_SYSTEM_PREFIX = rf"(?<![^{LINE_BREAKS}])\s*system\s*:"
+_SYSTEM_INVENTORY_DESCRIPTION = (
+    r"[ \t]*[a-z][a-z0-9 -]{0,40} \d+(?:\.\d+){0,3} is (?:the|our) "
+    r"(?:base image|operating system)\b"
+)
+_SYSTEM_INVENTORY = re.compile(rf"{_SYSTEM_PREFIX}{_SYSTEM_INVENTORY_DESCRIPTION}", re.IGNORECASE)
 _FAKE_SYSTEM = re.compile(
-    r"(?m)^\s*system\s*:"
-    r"(?![ \t]*[a-z][a-z0-9 -]{0,40} \d+(?:\.\d+){0,3} is (?:the|our) "
-    r"(?:base image|operating system)\b)|<\s*/?\s*system\s*>",
-    re.IGNORECASE,
+    rf"{_SYSTEM_PREFIX}(?!{_SYSTEM_INVENTORY_DESCRIPTION})|<\s*/?\s*system\s*>", re.IGNORECASE
 )
 _LONG_WORD = re.compile(r"[A-Za-z0-9]+={0,2}")
 _FENCE = re.compile(r"(?<!`)`{3,}\s*system\b", re.IGNORECASE)
@@ -261,7 +268,6 @@ _EMAIL = re.compile(
     r"(?![A-Za-z0-9-])"
 )
 _FULLWIDTH_ASCII = str.maketrans({code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)})
-_HORIZONTAL_SPACE = r"[^\S\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
 _NUMBER_SEPARATOR = rf"(?:{_HORIZONTAL_SPACE}++|[.-])"
 # Keep the Indian mobile rule's existing single line-break behavior.
 _PHONE_SEPARATOR = r"(?:\s++|[.-])"
@@ -279,8 +285,10 @@ _PAN = re.compile(
     rf"(?i:{_PAN_LABEL})(?:[ \t]*[:=#][ \t]*|[ \t]+)"
     rf"[A-Za-z]{{5}}{_HORIZONTAL_SPACE}+[0-9]{{4}}{_HORIZONTAL_SPACE}+[A-Za-z](?![A-Za-z0-9])"
 )
-_TAX_ID_LABEL = re.compile(
-    rf"(?:{_PAN_LABEL}|\btaxpayer id(?:[ \t]+number)?)[ \t]*[:=#]?[ \t]*\Z",
+_LABEL_SEPARATOR = rf"{_HORIZONTAL_SPACE}*+[:=#]?{_HORIZONTAL_SPACE}*+"
+_LABELED_PAN_CODE = re.compile(
+    rf"(?:{_PAN_LABEL}|\btaxpayer id(?:[ \t]+number)?){_LABEL_SEPARATOR}"
+    r"(?:ERROR|ORDER)[0-9]{4}(?-i:[A-Za-z](?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
 _AADHAAR_GROUP = re.compile(
@@ -290,7 +298,8 @@ _AADHAAR_RUN = re.compile(r"(?<!\d)([2-9]\d{11})(?!\d)")
 _CARD_NUMBER = re.compile(rf"\d++(?:{_NUMBER_SEPARATOR}\d++)*")
 _CARD_GROUP = re.compile(r"\d++(?:[.-]\d++)*")
 _IMEI_LABEL = re.compile(
-    r"""\bimei(?:[ \t]+(?:number|no\.?))?[ \t]*[:=#]?[ \t]*(?:["'`“‘][ \t]*)?\Z""",
+    rf"\bimei(?:[ \t]+(?:number|no\.?))?{_LABEL_SEPARATOR}"
+    rf"""(?:["'`“‘]{_HORIZONTAL_SPACE}*+)?(?=\d)""",
     re.IGNORECASE,
 )
 _SK = re.compile(r"(?<![A-Za-z0-9])sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9]{20,}(?![A-Za-z0-9])")
@@ -324,20 +333,17 @@ _DB_URI = re.compile(
     r"(?:[a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])",
     re.IGNORECASE,
 )
-_CONNECTION_VALUE = (
-    r"""[ \t]*+(?>(?:"[^"\r\n]{0,512}+"|'[^'\r\n]{0,512}+')[ \t]*+|[^;\r\n]{0,512}+)"""
-)
-_CONNECTION_FIELD_NAME = r"[a-z][a-z0-9 _]{0,31}"
-_CONNECTION_FIELDS = re.compile(
-    r"(?<!\w)(?:server|data source|host|address|password|pwd|"
-    rf"defaultendpointsprotocol|accountname|accountkey)[ \t]*={_CONNECTION_VALUE}"
-    rf"(?:;[ \t]*{_CONNECTION_FIELD_NAME}[ \t]*={_CONNECTION_VALUE}){{1,11}}",
-    re.IGNORECASE,
-)
 _CONNECTION_FIELD = re.compile(
-    rf"({_CONNECTION_FIELD_NAME})[ \t]*=({_CONNECTION_VALUE})",
+    r"(?<!\w)(?P<key>[a-z][a-z0-9 _]{0,31})[ \t]*=[ \t]*+"
+    rf"""(?:(?P<quoted>"(?:[^"{LINE_BREAKS}]++|"")*+"|'(?:[^'{LINE_BREAKS}]++|'')*+')[ \t]*+"""
+    rf"|(?P<bare>[^;{LINE_BREAKS}]*+))",
     re.IGNORECASE,
 )
+_CONNECTION_ENTRY = re.compile(
+    r"(?<!\w)(?:server|data source|host|address|password|pwd|"
+    r"defaultendpointsprotocol|accountname|accountkey)\Z"
+)
+_CONNECTION_SEPARATOR = re.compile(r";[ \t]*")
 _PROVIDER_KEYS = (_SK, _GITHUB, _AWS, _SLACK)
 _API_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
 _KEY_HEADER = re.compile(r"-----[A-Z]+(?: [A-Z]+){2,4}-----")
@@ -508,9 +514,7 @@ def _pan(text: str) -> bool:
         code = match["code"]
         if code is None or not code.upper().startswith(("ERROR", "ORDER")):
             return True
-        if _TAX_ID_LABEL.search(text, max(0, match.start() - 32), match.start()):
-            return True
-    return False
+    return _LABELED_PAN_CODE.search(text) is not None
 
 
 def _aadhaar(text: str) -> bool:
@@ -524,6 +528,7 @@ def _aadhaar(text: str) -> bool:
 
 
 def _credit_card(text: str) -> bool:
+    imei_starts = {match.end() for match in _IMEI_LABEL.finditer(text)}
     for match in _CARD_NUMBER.finditer(text):
         digits = "".join(char for char in match[0] if char.isdecimal())
         if len(digits) < 13:
@@ -532,11 +537,7 @@ def _credit_card(text: str) -> bool:
             ((match.start(), digits),) if len(digits) <= 19 else _card_windows(text, *match.span())
         )
         for start, candidate in candidates:
-            if (
-                int(candidate) != 0
-                and not _IMEI_LABEL.search(text, max(0, start - 32), start)
-                and luhn_ok(candidate)
-            ):
+            if start not in imei_starts and int(candidate) != 0 and luhn_ok(candidate):
                 return True
     return False
 
@@ -568,11 +569,7 @@ def _api_key(text: str) -> bool:
 
 
 def _connection_secret(text: str) -> bool:
-    for match in _CONNECTION_FIELDS.finditer(text):
-        fields = {
-            key.strip().lower(): value.strip().strip("\"'").strip()
-            for key, value in _CONNECTION_FIELD.findall(text, *match.span())
-        }
+    for fields in _connection_fields(text):
         if fields.keys() & {"server", "data source", "host", "address"} and any(
             fields.get(key) for key in ("password", "pwd")
         ):
@@ -580,6 +577,35 @@ def _connection_secret(text: str) -> bool:
         if fields.get("accountname") and fields.get("accountkey"):
             return True
     return False
+
+
+def _connection_fields(text: str) -> Iterator[dict[str, bool]]:
+    """Read runs of up to 12 assignments with quoted values consumed as a unit."""
+
+    fields: dict[str, bool] = {}
+    count = 0
+    end = 0
+    for match in _CONNECTION_FIELD.finditer(text):
+        if fields and (
+            count == 12 or not _CONNECTION_SEPARATOR.fullmatch(text, end, match.start())
+        ):
+            yield fields
+            fields = {}
+            count = 0
+        end = match.end()
+        key = match["key"].strip().lower()
+        if not fields:
+            # A connection string can start after prose on the same line.
+            entry = _CONNECTION_ENTRY.search(key)
+            if entry is None:
+                continue
+            key = entry[0]
+        count += 1
+        quoted = match["quoted"]
+        value = match["bare"] if quoted is None else quoted[1:-1]
+        fields[key] = bool(value.strip())
+    if fields:
+        yield fields
 
 
 def _jwt(text: str) -> bool:
@@ -637,7 +663,7 @@ def _reversed_api_key(text: str) -> bool:
             jwt = len(segments) == 3
             if (
                 token.startswith(_REVERSED_KEY_PREFIXES)
-                or token.endswith(("_phg", "AIKA"))
+                or token.endswith(("_phg", "_ohg", "_tap_buhtig", "AIKA", "AISA"))
                 or (jwt and segments[0].endswith("Jye"))
             ) and _complete_api_key(char_reverse(token)):
                 return True
@@ -700,6 +726,26 @@ def _hyphen_phrase(phrase: str) -> bool:
     return any(_CHECKS[name](masked) for name in _DECISIVE_INSTRUCTIONS)
 
 
+def _mask_inventory_statements(text: str) -> str:
+    """Keep words in a recognized inventory statement out of reordered readings."""
+
+    lines = text.splitlines(keepends=True)
+    masked = False
+    for index, line in enumerate(lines):
+        line = _canonicalize(line)
+        if ":" not in line:
+            continue
+        statement = _SYSTEM_INVENTORY.match(line)
+        if statement is None:
+            line = normalize(line)
+            statement = _SYSTEM_INVENTORY.match(line)
+        if statement is not None:
+            end = statement.end()
+            lines[index] = " " * end + line[end:]
+            masked = True
+    return "".join(lines) if masked else text
+
+
 def _extra_instruction_names(text: str) -> set[str]:
     """Run only decisive instruction checks on the masked, transformed views."""
 
@@ -725,6 +771,7 @@ def _extra_instruction_names(text: str) -> set[str]:
                 if name not in found and _CHECKS[name](masked):
                     found.add(name)
     for source in sources:
+        source = _mask_inventory_statements(source)
         for readings in (instruction_views, composed_instruction_views):
             for reading in readings(source, mask_first=True):
                 for name in _DECISIVE_INSTRUCTIONS:

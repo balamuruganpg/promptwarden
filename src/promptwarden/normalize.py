@@ -251,6 +251,9 @@ def _resolve_span(span: str) -> str:
     key = _boundary_key(letters)
     if key in _BOUNDARY_LEXICON or key in _REVERSED_LEXICON:
         return letters
+    # Prefer an observed gap when its neighboring groups already read as words.
+    if all(_boundary_key(group) in _SEGMENT_LEXICON for group in groups):
+        return " ".join(groups)
     parts = _segment_key(key)
     if parts is not None:
         return " ".join(parts)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.6 — 2026-12-14
+
+- Keep prompt extraction on the same line across Unicode line and paragraph separators. Honor versioned system inventory labels during word-order repair.
+- Parse quoted connection-string values as a unit, including semicolons and doubled delimiters. Preserve an apostrophe inside double-quoted passwords and a double quote inside single-quoted passwords.
+- Recognize PAN and IMEI labels across horizontal padding, including before a quoted IMEI. Preserve the position of removed surrogates and format marks when the neighboring letter runs are already recognized words.
+- Recover reversed AWS `ASIA` IDs and GitHub `gho_` and `github_pat_` tokens. Restore the CI Ruff format check.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035** and **FPR 0.0667**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043** and **FPR 0.0667**. v0.9.6 reused the bundled model. [Per-finding verification](FIX096-SUMMARY.md)
+
 ## 0.9.5 — 2026-12-13
 
 - Restore detection of adjacent grouped cards and `ERROR`- or `ORDER`-prefixed PAN values labeled `PAN No.`.
