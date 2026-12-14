@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.7 — 2026-12-14
+
+- Preserve the system-turn exception for versioned inventory statements with horizontal whitespace, including tabs. Accept Unicode horizontal whitespace in PAN and IMEI labels.
+- Consume quoted connection-string values even when the field name is longer than 32 characters. Require a nonempty server value and keep semicolon-delimited assignments together across any field count.
+- Preserve observed gaps between recognized words during normalization when neighboring text needs segmentation. Recognize reversed encrypted PEM banners with mixed-case `encrypted` modifiers.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18** with **F1 0.9035**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9** with **F1 0.9043**. [Per-finding verification](FIX097-SUMMARY.md)
+
 ## 0.9.6 — 2026-12-14
 
 - Keep prompt extraction on the same line across Unicode line and paragraph separators. Honor versioned system inventory labels during word-order repair.

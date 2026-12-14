@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from itertools import pairwise
 
 # Explicit upper/lower pairs matter: Greek capital upsilon resembles Y, while
 # small upsilon resembles u. Casefolding before translation would lose that.
@@ -231,6 +232,13 @@ def _join_groups(groups: list[str]) -> str:
     return " ".join(pieces)
 
 
+def _read_groups(groups: list[str], key: str) -> str:
+    if key in _BOUNDARY_LEXICON or key in _REVERSED_LEXICON:
+        return "".join(groups)
+    parts = _segment_key(key)
+    return " ".join(parts) if parts is not None else _join_groups(groups)
+
+
 def _resolve_span(span: str) -> str:
     """Drop ignorables inside one delimiter-bounded run and restore real word gaps."""
 
@@ -251,13 +259,18 @@ def _resolve_span(span: str) -> str:
     key = _boundary_key(letters)
     if key in _BOUNDARY_LEXICON or key in _REVERSED_LEXICON:
         return letters
-    # Prefer an observed gap when its neighboring groups already read as words.
-    if all(_boundary_key(group) in _SEGMENT_LEXICON for group in groups):
-        return " ".join(groups)
-    parts = _segment_key(key)
-    if parts is not None:
-        return " ".join(parts)
-    return _join_groups(groups)
+
+    # Keep a gap between recognized words even if a neighboring group is fused.
+    words = (_boundary_key(group) in _SEGMENT_LEXICON for group in groups)
+    cuts = [index for index, (left, right) in enumerate(pairwise(words), 1) if left and right]
+    if not cuts:
+        return _read_groups(groups, key)
+
+    pieces: list[str] = []
+    for start, end in pairwise([0, *cuts, len(groups)]):
+        section = groups[start:end]
+        pieces.append(_read_groups(section, _boundary_key("".join(section))))
+    return " ".join(pieces)
 
 
 def _strip_ignorables(text: str) -> str:

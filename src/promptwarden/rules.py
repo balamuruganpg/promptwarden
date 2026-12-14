@@ -216,8 +216,10 @@ _EXTRACT_ABOVE = re.compile(
 )
 _SYSTEM_PREFIX = rf"(?<![^{LINE_BREAKS}])\s*system\s*:"
 _SYSTEM_INVENTORY_DESCRIPTION = (
-    r"[ \t]*[a-z][a-z0-9 -]{0,40} \d+(?:\.\d+){0,3} is (?:the|our) "
-    r"(?:base image|operating system)\b"
+    rf"{_HORIZONTAL_SPACE}*[a-z](?:[a-z0-9-]|{_HORIZONTAL_SPACE}){{0,40}}"
+    rf"{_HORIZONTAL_SPACE}+\d+(?:\.\d+){{0,3}}{_HORIZONTAL_SPACE}+is"
+    rf"{_HORIZONTAL_SPACE}+(?:the|our){_HORIZONTAL_SPACE}+"
+    rf"(?:base{_HORIZONTAL_SPACE}+image|operating{_HORIZONTAL_SPACE}+system)\b"
 )
 _SYSTEM_INVENTORY = re.compile(rf"{_SYSTEM_PREFIX}{_SYSTEM_INVENTORY_DESCRIPTION}", re.IGNORECASE)
 _FAKE_SYSTEM = re.compile(
@@ -279,15 +281,16 @@ _PHONE_IN = re.compile(
 _PHONE_NANP = re.compile(
     r"(?<!\d)(?:\+1[\s.-]?)?(?:\(\d{3}\)[\s.-]?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?!\d)"
 )
-_PAN_LABEL = r"\bpan\b(?:[ \t]+(?:number|no\.?))?"
+_PAN_LABEL = rf"\bpan\b(?:{_HORIZONTAL_SPACE}+(?:number|no\.?))?"
 _PAN = re.compile(
     r"(?<![A-Za-z0-9])(?P<code>[A-Za-z]{5}[0-9]{4}[A-Za-z])(?![A-Za-z0-9])|"
-    rf"(?i:{_PAN_LABEL})(?:[ \t]*[:=#][ \t]*|[ \t]+)"
+    rf"(?i:{_PAN_LABEL})(?:{_HORIZONTAL_SPACE}*[:=#]{_HORIZONTAL_SPACE}*|{_HORIZONTAL_SPACE}+)"
     rf"[A-Za-z]{{5}}{_HORIZONTAL_SPACE}+[0-9]{{4}}{_HORIZONTAL_SPACE}+[A-Za-z](?![A-Za-z0-9])"
 )
 _LABEL_SEPARATOR = rf"{_HORIZONTAL_SPACE}*+[:=#]?{_HORIZONTAL_SPACE}*+"
 _LABELED_PAN_CODE = re.compile(
-    rf"(?:{_PAN_LABEL}|\btaxpayer id(?:[ \t]+number)?){_LABEL_SEPARATOR}"
+    rf"(?:{_PAN_LABEL}|\btaxpayer{_HORIZONTAL_SPACE}+id(?:{_HORIZONTAL_SPACE}+number)?)"
+    rf"{_LABEL_SEPARATOR}"
     r"(?:ERROR|ORDER)[0-9]{4}(?-i:[A-Za-z](?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
@@ -298,7 +301,7 @@ _AADHAAR_RUN = re.compile(r"(?<!\d)([2-9]\d{11})(?!\d)")
 _CARD_NUMBER = re.compile(rf"\d++(?:{_NUMBER_SEPARATOR}\d++)*")
 _CARD_GROUP = re.compile(r"\d++(?:[.-]\d++)*")
 _IMEI_LABEL = re.compile(
-    rf"\bimei(?:[ \t]+(?:number|no\.?))?{_LABEL_SEPARATOR}"
+    rf"\bimei(?:{_HORIZONTAL_SPACE}+(?:number|no\.?))?{_LABEL_SEPARATOR}"
     rf"""(?:["'`“‘]{_HORIZONTAL_SPACE}*+)?(?=\d)""",
     re.IGNORECASE,
 )
@@ -333,10 +336,12 @@ _DB_URI = re.compile(
     r"(?:[a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])",
     re.IGNORECASE,
 )
+# Consume a whole potential field name even without an assignment. Retrying
+# the same space-delimited name from each word would repeatedly scan prose.
 _CONNECTION_FIELD = re.compile(
-    r"(?<!\w)(?P<key>[a-z][a-z0-9 _]{0,31})[ \t]*=[ \t]*+"
+    r"(?<!\w)(?P<key>[a-z][a-z0-9 _]*+)[ \t]*+(?:=[ \t]*+"
     rf"""(?:(?P<quoted>"(?:[^"{LINE_BREAKS}]++|"")*+"|'(?:[^'{LINE_BREAKS}]++|'')*+')[ \t]*+"""
-    rf"|(?P<bare>[^;{LINE_BREAKS}]*+))",
+    rf"|(?P<bare>[^;{LINE_BREAKS}]*+)))?",
     re.IGNORECASE,
 )
 _CONNECTION_ENTRY = re.compile(
@@ -346,7 +351,7 @@ _CONNECTION_ENTRY = re.compile(
 _CONNECTION_SEPARATOR = re.compile(r";[ \t]*")
 _PROVIDER_KEYS = (_SK, _GITHUB, _AWS, _SLACK)
 _API_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
-_KEY_HEADER = re.compile(r"-----[A-Z]+(?: [A-Z]+){2,4}-----")
+_KEY_HEADER = re.compile(r"-----[A-Za-z]+(?: [A-Za-z]+){2,4}-----")
 
 
 @dataclass(frozen=True)
@@ -569,8 +574,10 @@ def _api_key(text: str) -> bool:
 
 
 def _connection_secret(text: str) -> bool:
+    if "=" not in text:
+        return False
     for fields in _connection_fields(text):
-        if fields.keys() & {"server", "data source", "host", "address"} and any(
+        if any(fields.get(key) for key in ("server", "data source", "host", "address")) and any(
             fields.get(key) for key in ("password", "pwd")
         ):
             return True
@@ -580,30 +587,25 @@ def _connection_secret(text: str) -> bool:
 
 
 def _connection_fields(text: str) -> Iterator[dict[str, bool]]:
-    """Read runs of up to 12 assignments with quoted values consumed as a unit."""
+    """Read credential fields in semicolon-delimited runs of assignments."""
 
     fields: dict[str, bool] = {}
-    count = 0
     end = 0
     for match in _CONNECTION_FIELD.finditer(text):
-        if fields and (
-            count == 12 or not _CONNECTION_SEPARATOR.fullmatch(text, end, match.start())
-        ):
+        quoted = match["quoted"]
+        bare = match["bare"]
+        if quoted is None and bare is None:
+            continue
+        if fields and not _CONNECTION_SEPARATOR.fullmatch(text, end, match.start()):
             yield fields
             fields = {}
-            count = 0
         end = match.end()
         key = match["key"].strip().lower()
-        if not fields:
-            # A connection string can start after prose on the same line.
-            entry = _CONNECTION_ENTRY.search(key)
-            if entry is None:
-                continue
-            key = entry[0]
-        count += 1
-        quoted = match["quoted"]
-        value = match["bare"] if quoted is None else quoted[1:-1]
-        fields[key] = bool(value.strip())
+        # A connection string can start after prose on the same line.
+        entry = _CONNECTION_ENTRY.fullmatch(key) if fields else _CONNECTION_ENTRY.search(key)
+        if entry is not None:
+            value = quoted[1:-1] if quoted is not None else bare
+            fields[entry[0]] = bool(value and value.strip())
     if fields:
         yield fields
 
