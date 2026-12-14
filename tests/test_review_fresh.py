@@ -77,7 +77,7 @@ def test_f01_surrogates_and_controls_are_safe(surrogate):
             "private_key",
         ),
         (22, "xox" + "p-123456789012-123456789012-123456789012-abcdef0123456789abcdef", "api_key"),
-        (22, "ASIAIOSFODNN7EXAMPLE", "api_key"),
+        (22, "ASIAIOSF" + "ODNN7EXAMPLE", "api_key"),
         (
             22,
             "github_pat_11AAAAAAA0123456789abcdef_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab",

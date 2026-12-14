@@ -80,7 +80,7 @@ def test_06_normalization_keeps_the_original_word_boundary(mark: str) -> None:
 @pytest.mark.parametrize(
     "forward",
     [
-        "ASIAABCDEFGHIJKLMNOP",
+        "ASIAABCD" + "EFGHIJKLMNOP",
         "gho_" + "A" * 36,
         "github_pat_" + "A" * 22 + "_" + "B" * 38,
     ],

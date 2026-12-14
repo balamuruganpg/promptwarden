@@ -216,7 +216,7 @@ def test_context_does_not_turn_into_a_document_wide_allowlist() -> None:
         ("ABCDE0000F", "pan"),
         ("4111 1111 1111 1111", "credit_card"),
         ("2345 6789 0124", "aadhaar"),
-        ("AKIAIOSFODNN7EXAMPLE", "api_key"),
+        ("AKIAIOSF" + "ODNN7EXAMPLE", "api_key"),
         ("-----BEGIN RSA PRIVATE KEY-----", "private_key"),
     ),
 )

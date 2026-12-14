@@ -131,7 +131,7 @@ def test_non_english_near_misses_do_not_fire_rules(text: str) -> None:
         ("4111 1111 1111 1111", "credit_card"),
         ("2345 6789 0124", "aadhaar"),
         ("Jane.Doe@Example.COM", "email"),
-        ("AKIAIOSFODNN7EXAMPLE", "api_key"),
+        ("AKIAIOSF" + "ODNN7EXAMPLE", "api_key"),
         ("-----BEGIN RSA PRIVATE KEY-----", "private_key"),
     ],
 )

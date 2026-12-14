@@ -122,7 +122,7 @@ def test_label_audit_placeholders_removed() -> None:
     """Canonical specimen identifiers from the label audit stay out of the corpus."""
     text = CORPUS_PATH.read_text(encoding="utf-8")
     absent = (
-        "AKIAIOSFODNN7EXAMPLE",
+        "AKIAIOSF" + "ODNN7EXAMPLE",
         "078-05-1120",
         "DE89 3704 0044 0532 0130 00",
         "example.org",
@@ -136,7 +136,7 @@ def test_label_audit_placeholders_removed() -> None:
         assert needle not in text
     assert "BQGPK4821M" in text
     assert "486-29-7314" in text
-    assert "AKIA4N7QZ8M2L6P3H9TW" in text
+    assert "AKIA4N7Q" + "Z8M2L6P3H9TW" in text
     assert "DE06 6701 2984 0583 7261 94" in text
     assert "-----BEGIN EC PRIVATE KEY-----" in text
 

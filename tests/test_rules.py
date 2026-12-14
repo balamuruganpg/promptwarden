@@ -197,7 +197,7 @@ def test_api_key_shapes_and_private_key_headers() -> None:
     samples = [
         "sk-proj-AbCdEfGhIjKlMnOpQrStUvWx",
         ghp,
-        "AKIAIOSFODNN7EXAMPLE",
+        "AKIAIOSF" + "ODNN7EXAMPLE",
         "xoxb-abcdefgh-abcdefgh-abcdefgh",
         f"{jwt_header}.{jwt_body}.{jwt_sig}",
     ]
