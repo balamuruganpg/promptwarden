@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.1 — 2026-12-14
+
+- Rank base64 repairs in source order for every eligible one-gap join. Charge each spelling once, preserve independent copies of joined halves, and repair joins with identical damaged halves.
+- Delete marks inside named words that overlap another possible reading. Preserve observed word boundaries when either neighbor contains fused words.
+- Keep dotted and hyphenated connection-string names whole when recognizing credential fields.
+- Reuse prepared decoder surfaces and bounded candidate metadata to reduce oversized-input scan time.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035** and **FPR 0.0667**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043**. The bundled model was reused. Spaces-to-hyphens and unmarked reversed phone, Aadhaar, card, and PAN values stay open. [Per-finding verification](FIX0101-SUMMARY.md)
+
 ## 0.10.0 — 2026-12-14
 
 - Repair a one-gap base64 token in source order, so later repairable neighbors do not take both repair slots while the join is queued.

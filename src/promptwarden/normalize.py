@@ -147,6 +147,7 @@ _SEGMENT_LEXICON = _BOUNDARY_LEXICON | {"a", "i"}
 _REVERSED_LEXICON = frozenset(
     key[::-1] for key in _BOUNDARY_LEXICON if len(key) >= 4 and key.isascii()
 )
+_NAMED_LEXICON = _SEGMENT_LEXICON | _REVERSED_LEXICON
 _MAX_SEGMENT = max(len(word) for word in _SEGMENT_LEXICON)
 
 
@@ -256,6 +257,11 @@ def _prefix_keeps_words(key: str, take: int) -> bool:
 
     if take >= len(key):
         return True
+    # A named word beginning at the cut outranks an incidental overlap,
+    # such as "or" across "into role" or "is" across "erongi suoiverp".
+    for end in range(take + 2, min(len(key), take + _MAX_SEGMENT) + 1):
+        if key[take:end] in _NAMED_LEXICON:
+            return True
     limit = min(len(key), take + _MAX_SEGMENT)
     for start in range(take):
         for end in range(take + 1, limit + 1):
@@ -277,7 +283,6 @@ def _covering_span(left: str, right: str) -> tuple[int, int] | None:
         return None
     recognized = _recognized_prefix_length(right)
     min_right = recognized if recognized else 1
-    named = _SEGMENT_LEXICON | _REVERSED_LEXICON
     best: tuple[int, int] | None = None
     best_len = 0
     max_left = min(len(left), _MAX_SEGMENT - 1)
@@ -285,7 +290,7 @@ def _covering_span(left: str, right: str) -> tuple[int, int] | None:
         suffix = left[-take_left:]
         max_right = min(len(right), _MAX_SEGMENT - take_left)
         for take_right in range(min_right, max_right + 1):
-            if suffix + right[:take_right] not in named:
+            if suffix + right[:take_right] not in _NAMED_LEXICON:
                 continue
             if not _prefix_keeps_words(right, take_right):
                 continue
@@ -355,25 +360,6 @@ def _segment_respecting(key: str, protected: list[tuple[int, int]]) -> list[str]
     return parts
 
 
-def _fused_word_gap(left: str, right: str) -> bool:
-    """True when the gap is between recognized words and the right one is fused.
-
-    ``no`` before ``wasthenrecorded`` keeps the gap so longest-match cannot
-    read ``now``. A longer named word that covers the next word does not.
-    """
-
-    if len(left) < 2 or len(right) < 2:
-        return False
-    if left not in _SEGMENT_LEXICON and left not in _REVERSED_LEXICON:
-        return False
-    if _covering_span(left, right) is not None:
-        return False
-    prefix = _recognized_prefix_length(right)
-    if prefix <= 0 or prefix >= len(right):
-        return False
-    return _segment_key(right) is not None
-
-
 def _emit_run(run: _Run) -> str:
     key = run.key()
     if key in _BOUNDARY_LEXICON or key in _REVERSED_LEXICON:
@@ -430,18 +416,24 @@ def _resolve_span(span: str) -> str:
     if len(runs) == 1 and not runs[0].glued:
         return _read_groups(groups, key)
 
-    # A gap between two recognized words stays, including when the right word
-    # is still fused to later text. A gap inside a longer named word was glued
-    # above and is not a cut.
-    words = [run.key() in _SEGMENT_LEXICON or run.key() in _REVERSED_LEXICON for run in runs]
+    # Keep a gap between recognized words even when either side is fused.
+    # A gap inside a longer named word was glued above.
+    run_keys = [run.key() for run in runs]
+    named = [key in _NAMED_LEXICON for key in run_keys]
+    recognized = [
+        is_named or _segment_respecting(key, run.protected) is not None
+        for key, run, is_named in zip(run_keys, runs, named, strict=True)
+    ]
     cuts = [
         index
         for index in range(1, len(runs))
-        if _covering_span(runs[index - 1].key(), runs[index].key()) is None
+        if recognized[index - 1]
+        and recognized[index]
         and (
-            (words[index - 1] and words[index])
-            or _fused_word_gap(runs[index - 1].key(), runs[index].key())
+            (named[index - 1] and named[index])
+            or (len(run_keys[index - 1]) >= 2 and len(run_keys[index]) >= 2)
         )
+        and _covering_span(run_keys[index - 1], run_keys[index]) is None
     ]
     if not cuts:
         return _emit_runs(runs)

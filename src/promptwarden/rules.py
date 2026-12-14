@@ -345,8 +345,9 @@ _CONNECTION_FIELD = re.compile(
     rf"|(?P<bare>[^;{LINE_BREAKS}]*+)))?",
     re.IGNORECASE,
 )
+# When a run starts after prose, dots and hyphens still belong to the field.
 _CONNECTION_ENTRY = re.compile(
-    r"(?<!\w)(?:server|data source|host|address|password|pwd|"
+    r"(?<![\w.-])(?:server|data source|host|address|password|pwd|"
     r"defaultendpointsprotocol|accountname|accountkey)\Z"
 )
 _CONNECTION_SEPARATOR = re.compile(r";[ \t]*")
