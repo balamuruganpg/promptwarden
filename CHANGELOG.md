@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.8 — 2026-12-14
+
+- Keep a connection-string field name that contains a hyphen or a dot inside the same semicolon-delimited assignment run.
+- Keep an earlier nonempty server, host, password, account name, or account key when a later assignment for that field is empty or whitespace.
+- Delete a format character or surrogate inside the lexicon word `into` even when the next instruction word shares the run.
+- Repair a case-damaged base64 token rejoined across one space or tab when strict UTF-8 fails.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035** and **FPR 0.0667**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043** and **FPR 0.0667**. v0.9.8 reused the bundled model. [Per-finding verification](FIX098-SUMMARY.md)
+
 ## 0.9.7 — 2026-12-14
 
 - Preserve the system-turn exception for versioned inventory statements with horizontal whitespace, including tabs. Accept Unicode horizontal whitespace in PAN and IMEI labels.

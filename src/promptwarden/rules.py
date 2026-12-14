@@ -338,8 +338,9 @@ _DB_URI = re.compile(
 )
 # Consume a whole potential field name even without an assignment. Retrying
 # the same space-delimited name from each word would repeatedly scan prose.
+# A hyphen or dot stays inside the name, so `a-b=c` is one assignment.
 _CONNECTION_FIELD = re.compile(
-    r"(?<!\w)(?P<key>[a-z][a-z0-9 _]*+)[ \t]*+(?:=[ \t]*+"
+    r"(?<!\w)(?P<key>[a-z][a-z0-9 _.-]*+)[ \t]*+(?:=[ \t]*+"
     rf"""(?:(?P<quoted>"(?:[^"{LINE_BREAKS}]++|"")*+"|'(?:[^'{LINE_BREAKS}]++|'')*+')[ \t]*+"""
     rf"|(?P<bare>[^;{LINE_BREAKS}]*+)))?",
     re.IGNORECASE,
@@ -605,7 +606,9 @@ def _connection_fields(text: str) -> Iterator[dict[str, bool]]:
         entry = _CONNECTION_ENTRY.fullmatch(key) if fields else _CONNECTION_ENTRY.search(key)
         if entry is not None:
             value = quoted[1:-1] if quoted is not None else bare
-            fields[entry[0]] = bool(value and value.strip())
+            # A later empty duplicate must not erase an earlier nonempty value.
+            present = bool(value and value.strip())
+            fields[entry[0]] = fields.get(entry[0], False) or present
     if fields:
         yield fields
 

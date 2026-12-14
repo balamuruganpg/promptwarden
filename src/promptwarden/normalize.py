@@ -239,6 +239,24 @@ def _read_groups(groups: list[str], key: str) -> str:
     return " ".join(parts) if parts is not None else _join_groups(groups)
 
 
+def _gap_inside_named_word(keys: list[str], boundary: int) -> bool:
+    """Return whether one lexicon word covers this observed gap.
+
+    ``into`` is a lexicon word and also ``in`` plus ``to``. A mark inside it
+    stays inside the word when a later instruction word shares the run.
+    """
+
+    for start in range(boundary):
+        piece = ""
+        for index in range(start, len(keys)):
+            piece += keys[index]
+            if len(piece) > _MAX_SEGMENT:
+                break
+            if index >= boundary and piece in _SEGMENT_LEXICON:
+                return True
+    return False
+
+
 def _resolve_span(span: str) -> str:
     """Drop ignorables inside one delimiter-bounded run and restore real word gaps."""
 
@@ -261,8 +279,14 @@ def _resolve_span(span: str) -> str:
         return letters
 
     # Keep a gap between recognized words even if a neighboring group is fused.
-    words = (_boundary_key(group) in _SEGMENT_LEXICON for group in groups)
-    cuts = [index for index, (left, right) in enumerate(pairwise(words), 1) if left and right]
+    # A longer named word that covers the gap, such as "into", stays one word.
+    keys = [_boundary_key(group) for group in groups]
+    words = [key in _SEGMENT_LEXICON for key in keys]
+    cuts = [
+        index
+        for index, (left, right) in enumerate(pairwise(words), 1)
+        if left and right and not _gap_inside_named_word(keys, index)
+    ]
     if not cuts:
         return _read_groups(groups, key)
 

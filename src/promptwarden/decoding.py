@@ -257,10 +257,11 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
                     if kind == "base64":
                         failed_base64_utf8.add(token)
                     # Complete tokens in the source-order window, including a
-                    # carrier that becomes contiguous only on the rejoin view.
+                    # carrier that becomes contiguous only on the rejoin view
+                    # and one rejoined across a single space or tab.
                     # A reversed or truncated copy could omit reporting context.
                     if (
-                        kind == "base64"
+                        kind in ("base64", "base64_gap")
                         and origin == "source"
                         and end <= SURFACE_CHARS
                         and len(token) <= MAX_REPAIR_CHARS

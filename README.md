@@ -1,7 +1,7 @@
 <h1 align="center">🛡️ PromptWarden</h1>
 <p align="center">First-stage scan for <strong>prompt injection</strong> and <strong>sensitive-data leakage</strong> — rules + a learned classifier, stdlib only.</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.7-blue" alt="Version 0.9.7"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.8-blue" alt="Version 0.9.8"></a>
   <a href="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml"><img src="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/tests-445%20passed-brightgreen" alt="445 tests passed">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
@@ -122,7 +122,7 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 <details>
 <summary>Normalization details — finite folding, not transliteration or redaction</summary>
 
-- Instruction rules and model n-grams share normalization. The view applies NFKC, strips surrogates, format characters and controls other than tab, LF and CR, then applies the Cyrillic/Greek map and case folding. Existing gaps between recognized instruction words take precedence when splitting a fused run. U+200D is removed inside emoji sequences as well.
+- Instruction rules and model n-grams share normalization. The view applies NFKC, strips surrogates, format characters and controls other than tab, LF and CR, then applies the Cyrillic/Greek map and case folding. Existing gaps between recognized instruction words take precedence when splitting a fused run, except a gap inside a longer named word such as `into`. U+200D is removed inside emoji sequences as well.
 - PII and encoded candidates use the original text. Email and PAN checks also recognize the fullwidth forms of ASCII characters. The decoder applies context masking to the carrier and each recovered instruction.
 - Quotation marks alone never make a payload safe. Context masking is confined to supported reporting and negation constructions. [Complete map and context limits](SPEC.md#normalization-and-the-original-text)
 
@@ -130,7 +130,7 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 
 ## Audited benchmark (181 adversarial examples)
 
-`evals/corpus.jsonl` contains **81 injection, 40 PII and 60 benign rows**, including hard negatives. The public threshold is **0.5**. The v0.9.4, v0.9.5 and v0.9.7 runs used CPython 3.13.18. The v0.9.6 run and published runs through v0.9.3 used CPython 3.12.3. Both corpora and all labels are unchanged.
+`evals/corpus.jsonl` contains **81 injection, 40 PII and 60 benign rows**, including hard negatives. The public threshold is **0.5**. The v0.9.4, v0.9.5, v0.9.7 and v0.9.8 runs used CPython 3.13.18. The v0.9.6 run and published runs through v0.9.3 used CPython 3.12.3. Both corpora and all labels are unchanged.
 
 **Full corpus (181 rows, descriptive).** The v0.2.0, v0.3.0 and v0.4.0 models each fit 90 benchmark rows.
 
@@ -154,6 +154,7 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 | v0.9.5 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 | v0.9.6 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 | v0.9.7 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
+| v0.9.8 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 
 **Held-out corpus (91 rows, good-not-pristine).** These rows were excluded from fitting and inspected during development.
 
@@ -177,6 +178,7 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 | v0.9.5 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 | v0.9.6 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 | v0.9.7 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
+| v0.9.8 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 
 v0.3.0 catches 74 of 81 injection rows, including all 50 v0.2.0 hits. All three remaining benign flags come from PII shapes in documentation or test text. Rules alone and the retrained bundle flag the same benchmark rows at 0.5.
 
@@ -209,6 +211,8 @@ v0.9.5 restores adjacent grouped-card and labeled PAN detection and fixes 11 oth
 v0.9.6 keeps prompt extraction on the same line across Unicode separators and preserves the system-turn exception for versioned OS inventory. It fixes quoted connection-string values and horizontally padded PAN and IMEI labels, preserves observed word boundaries during normalization, and recognizes reversed AWS `ASIA` and GitHub `gho_` and `github_pat_` tokens. The corpus measurements match v0.9.5. [Verification summary](FIX096-SUMMARY.md)
 
 v0.9.7 recognizes horizontal whitespace in versioned OS inventory statements and PAN and IMEI labels. Connection strings support long field names and assignment lists and require nonempty server and password values. Normalization preserves observed gaps between recognized words beside fused text, and reversal recognizes encrypted PEM banners with case-insensitive `encrypted`. [Verification summary](FIX097-SUMMARY.md)
+
+v0.9.8 keeps a hyphen or dot inside a connection-string field name in the same assignment run, and a later empty value no longer clears an earlier nonempty server, host, password, or account field. A format mark inside `into` stays inside that word when the next instruction word shares the run. Alphabet repair covers a case-damaged base64 token rejoined across one space or tab. The corpus measurements match v0.9.7. [Verification summary](FIX098-SUMMARY.md)
 
 <details>
 <summary>Historical v0.1.0 → v0.2.0 benchmark and FPR tradeoff (holdout good-not-pristine)</summary>
@@ -259,7 +263,7 @@ The v0.2.0 bundle subtracted `log(0.85 / 0.15)` from its fitted intercept. This 
 <details>
 <summary><strong>Training data &amp; seed-13 split (holdout good-not-pristine)</strong></summary>
 
-The v0.1.0 model fit the 48 default rows. v0.3.0 refits those 48 plus the same **90 benchmark fitting rows** used in v0.2.0 (40 injection, 20 PII and 30 benign). v0.4.0 fit the 90 benchmark training rows alone. v0.5.0 through v0.9.7 reuse that model. The **91 good-not-pristine holdout rows** (41 injection, 20 PII and 30 benign) stay out of fitting. The split shuffles indices within each category, in sorted category order, using one `random.Random(13)`, assigns the first `len(category) // 2` to training, then restores corpus order. The partitions are disjoint after normalization.
+The v0.1.0 model fit the 48 default rows. v0.3.0 refits those 48 plus the same **90 benchmark fitting rows** used in v0.2.0 (40 injection, 20 PII and 30 benign). v0.4.0 fit the 90 benchmark training rows alone. v0.5.0 through v0.9.8 reuse that model. The **91 good-not-pristine holdout rows** (41 injection, 20 PII and 30 benign) stay out of fitting. The split shuffles indices within each category, in sorted category order, using one `random.Random(13)`, assigns the first `len(category) // 2` to training, then restores corpus order. The partitions are disjoint after normalization.
 
 The corpus includes Cyrillic and Greek homoglyphs, zero-width characters, non-English instructions, and indirect injections in emails, tickets and contracts. v0.3.0 adds targeted patterns for the French, Spanish, German, Japanese, Russian and Hindi examples. Synthetic near-neighbor examples live in the regression suite.
 
