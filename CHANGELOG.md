@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.3 — 2026-12-15
+
+- Rank base64 repairs by source offset across forward readings. Recovered carriers take priority over their fragments, and boundary checks see the continuation past the repair window.
+- Keep marks inside named words next to fused text and preserve observed gaps before reversed words. Group combining marks with their base to avoid repeatedly folding a growing run.
+- Include leading dots, hyphens, underscores and fullwidth digits in connection field names so qualifiers stay attached and assignment runs stay together.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043**. [Verification summary](FIX0103-SUMMARY.md)
+
 ## 0.10.2 — 2026-12-15
 
 - Give a rejoined base64 carrier priority over its fragments, including uneven joins and joins restored after removing or folding a separator. Independent carriers retain their repair slots in source order.

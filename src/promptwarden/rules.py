@@ -338,9 +338,9 @@ _DB_URI = re.compile(
 )
 # Consume a whole potential field name even without an assignment. Retrying
 # the same space-delimited name from each word would repeatedly scan prose.
-# Names can start with digits and include dots or hyphens as qualifiers.
+# Include leading qualifier punctuation and fullwidth digits in whole names.
 _CONNECTION_FIELD = re.compile(
-    r"(?<!\w)(?P<key>[a-z0-9][a-z0-9 _.-]*+)[ \t]*+(?:=[ \t]*+"
+    r"(?<!\w)(?P<key>[a-z0-9_.\uff10-\uff19-][a-z0-9 _.\uff10-\uff19-]*+)[ \t]*+(?:=[ \t]*+"
     rf"""(?:(?P<quoted>"(?:[^"{LINE_BREAKS}]++|"")*+"|'(?:[^'{LINE_BREAKS}]++|'')*+')[ \t]*+"""
     rf"|(?P<bare>[^;{LINE_BREAKS}]*+)))?",
     re.IGNORECASE,

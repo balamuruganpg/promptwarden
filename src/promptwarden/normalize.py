@@ -247,7 +247,7 @@ def _recognized_prefix_length(key: str) -> int:
     best = 0
     upper = min(len(key), _MAX_SEGMENT)
     for end in range(1, upper + 1):
-        if key[:end] in _SEGMENT_LEXICON:
+        if key[:end] in _NAMED_LEXICON:
             best = end
     return best
 
@@ -301,13 +301,16 @@ def _covering_span(left: str, right: str) -> tuple[int, int] | None:
             word = suffix + right[:take_right]
             if word not in _NAMED_LEXICON:
                 continue
-            # In ``edirrev`` + ``oruoy``, the short ``or`` is incidental.
-            # The gap follows an incomplete word and ``edirrevo`` spans it.
-            restores_reverse = not left_word and word in _REVERSED_LEXICON
-            if not restores_reverse and (
-                take_right < right_word or not _prefix_keeps_words(right, take_right)
-            ):
-                continue
+            if take_right < right_word or not _prefix_keeps_words(right, take_right):
+                # A substantial fragment can outweigh an incidental prefix
+                # on the right. A forward repair must leave recognized words
+                # there, as in ``mode`` + ``lasif`` yielding ``model as if``.
+                reverse = word in _REVERSED_LEXICON and take_left > left_word
+                remainder = right[take_right:]
+                if take_left <= right_word or not (
+                    reverse or remainder in _NAMED_LEXICON or _segment_key(remainder) is not None
+                ):
+                    continue
             cover = take_left + take_right
             if cover > best_len:
                 best = (take_left, take_right)
@@ -416,17 +419,28 @@ def _emit_runs(runs: list[_Run]) -> str:
 def _resolve_span(span: str) -> str:
     """Drop ignorables inside one delimiter-bounded run and restore real word gaps."""
 
-    groups: list[str] = []
+    chunks: list[list[str]] = []
     buffer: list[str] = []
+    has_base = False
     for char in span:
         if _is_ignorable(char):
             if buffer:
-                groups.append("".join(buffer))
+                if has_base or not chunks:
+                    chunks.append(buffer)
+                else:
+                    # A mark-only group continues its preceding base.
+                    chunks[-1].extend(buffer)
                 buffer = []
+                has_base = False
         else:
             buffer.append(char)
+            has_base = has_base or not unicodedata.category(char).startswith("M")
     if buffer:
-        groups.append("".join(buffer))
+        if has_base or not chunks:
+            chunks.append(buffer)
+        else:
+            chunks[-1].extend(buffer)
+    groups = ["".join(chunk) for chunk in chunks]
     if len(groups) <= 1:
         return "".join(groups)
     letters = "".join(groups)

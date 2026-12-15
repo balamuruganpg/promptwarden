@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from typing import Literal
 from unicodedata import category
 
 from promptwarden.context import instruction_view
@@ -32,6 +33,7 @@ from promptwarden.normalize import (
     _SEPARATORS,
     _SHORT_WORDS,
     _canonicalize,
+    _is_ignorable,
     delete_ignorables,
     fold_unicode,
 )
@@ -185,7 +187,7 @@ _ENCODED_SPLIT = re.compile(
 _ENCODED_PADDING = re.compile(r"(?<![A-Za-z0-9+/_-])([A-Za-z0-9+/_-]{32,})(?:[ \t]*=)+")
 
 
-def _strip_ascii_marks(text: str) -> str:
+def _without_ascii_marks(text: str) -> Iterator[int]:
     """Drop combining marks that sit on ASCII letters or digits.
 
     ``fold_unicode`` already drops marks on Latin letters. A mark that survived
@@ -193,17 +195,23 @@ def _strip_ascii_marks(text: str) -> str:
     acute). Marks on non-ASCII bases stay, so Devanagari vowel signs are kept.
     """
 
-    kept: list[str] = []
     ascii_base = False
-    for char in text:
+    for index, char in enumerate(text):
         if category(char).startswith("M"):
             if ascii_base:
                 continue
-            kept.append(char)
-            continue
-        kept.append(char)
-        ascii_base = char.isascii() and char.isalnum()
-    return "".join(kept)
+        else:
+            ascii_base = char.isascii() and char.isalnum()
+        yield index
+
+
+def _strip_ascii_marks(text: str, positions: list[int] | None = None) -> str:
+    if text.isascii():
+        return text
+    kept = list(_without_ascii_marks(text))
+    if positions is not None:
+        positions[:] = [positions[index] for index in kept]
+    return "".join(text[index] for index in kept)
 
 
 def _fold_view(text: str) -> str:
@@ -735,31 +743,80 @@ def decoded_decisive_views(text: str) -> tuple[str, ...]:
     return tuple(views)
 
 
-def encoding_surface(text: str) -> str:
+def _encoding_normal_form(
+    text: str, form: Literal["NFD", "NFKC"], positions: list[int] | None
+) -> str:
+    folded = unicodedata.normalize(form, text)
+    if positions is not None and folded != text:
+        decomposition: Literal["NFD", "NFKD"] = "NFD" if form == "NFD" else "NFKD"
+        expanded = [
+            source
+            for char, source in zip(text, positions, strict=True)
+            for _ in unicodedata.normalize(decomposition, char)
+        ]
+        # Canonical reordering moves marks within their base's cluster.
+        # Each surviving ASCII symbol still maps to its original offset.
+        positions.clear()
+        index = 0
+        for char in folded:
+            positions.append(expanded[index])
+            index += len(unicodedata.normalize("NFD", char))
+    return folded
+
+
+def encoding_surface(text: str, positions: list[int] | None = None) -> str:
     """Restore a base64 blob that was split, marked, or lookalike-folded.
 
     Preserve the case of every alphabet symbol. The decoder handles ambiguous
-    alphabet values separately, after trying the strict readings.
+    alphabet values separately, after trying the strict readings. When
+    supplied, update ``positions`` alongside the text to track source offsets.
     """
 
     if not isinstance(text, str):
         raise TypeError("text must be a string")
+
     repaired = delete_ignorables(text)
+    if positions is not None and repaired != text:
+        positions[:] = [
+            offset for char, offset in zip(text, positions, strict=True) if not _is_ignorable(char)
+        ]
     # Decompose before NFKC so a combining acute on a base64 letter is removed
     # rather than composed into a non-alphabet character. Fullwidth alphabet
     # characters still fold on the following NFKC pass.
-    if any(ord(char) > 127 for char in repaired):
-        repaired = unicodedata.normalize("NFD", repaired)
-    repaired = _strip_ascii_marks(repaired.translate(_LOOKALIKES))
-    if any(ord(char) > 127 for char in repaired):
-        repaired = _strip_ascii_marks(unicodedata.normalize("NFKC", repaired))
+    if not repaired.isascii():
+        repaired = _encoding_normal_form(repaired, "NFD", positions)
+        repaired = _strip_ascii_marks(repaired.translate(_LOOKALIKES), positions)
+        if not repaired.isascii():
+            repaired = _strip_ascii_marks(
+                _encoding_normal_form(repaired, "NFKC", positions), positions
+            )
 
-    def rejoin(match: re.Match[str]) -> str:
-        return match[0][::2]
-
-    repaired = _ENCODED_SPLIT.sub(rejoin, repaired)
-
-    def padding(match: re.Match[str]) -> str:
-        return match.group(1) + ("=" * match.group(0).count("="))
-
-    return _ENCODED_PADDING.sub(padding, repaired)
+    for pattern in (_ENCODED_SPLIT, _ENCODED_PADDING):
+        start = 0
+        pieces: list[str] = []
+        offsets: list[int] = []
+        for match in pattern.finditer(repaired):
+            left, right = match.span()
+            pieces.append(repaired[start:left])
+            if positions is not None:
+                offsets.extend(positions[start:left])
+            if pattern is _ENCODED_SPLIT:
+                pieces.append(match[0][::2])
+                if positions is not None:
+                    offsets.extend(positions[left:right:2])
+            else:
+                pieces.append(match[0].replace(" ", "").replace("\t", ""))
+                if positions is not None:
+                    offsets.extend(
+                        index
+                        for char, index in zip(match[0], positions[left:right], strict=True)
+                        if char not in " \t"
+                    )
+            start = right
+        if pieces:
+            pieces.append(repaired[start:])
+            repaired = "".join(pieces)
+            if positions is not None:
+                offsets.extend(positions[start:])
+                positions[:] = offsets
+    return repaired
