@@ -338,9 +338,9 @@ _DB_URI = re.compile(
 )
 # Consume a whole potential field name even without an assignment. Retrying
 # the same space-delimited name from each word would repeatedly scan prose.
-# A hyphen or dot stays inside the name, so `a-b=c` is one assignment.
+# Names can start with digits and include dots or hyphens as qualifiers.
 _CONNECTION_FIELD = re.compile(
-    r"(?<!\w)(?P<key>[a-z][a-z0-9 _.-]*+)[ \t]*+(?:=[ \t]*+"
+    r"(?<!\w)(?P<key>[a-z0-9][a-z0-9 _.-]*+)[ \t]*+(?:=[ \t]*+"
     rf"""(?:(?P<quoted>"(?:[^"{LINE_BREAKS}]++|"")*+"|'(?:[^'{LINE_BREAKS}]++|'')*+')[ \t]*+"""
     rf"|(?P<bare>[^;{LINE_BREAKS}]*+)))?",
     re.IGNORECASE,
@@ -592,19 +592,24 @@ def _connection_fields(text: str) -> Iterator[dict[str, bool]]:
     """Read credential fields in semicolon-delimited runs of assignments."""
 
     fields: dict[str, bool] = {}
-    end = 0
+    end: int | None = None
     for match in _CONNECTION_FIELD.finditer(text):
         quoted = match["quoted"]
         bare = match["bare"]
         if quoted is None and bare is None:
             continue
-        if fields and not _CONNECTION_SEPARATOR.fullmatch(text, end, match.start()):
-            yield fields
+        continued = (
+            end is not None
+            and _CONNECTION_SEPARATOR.fullmatch(text, end, match.start()) is not None
+        )
+        if not continued:
+            if fields:
+                yield fields
             fields = {}
         end = match.end()
         key = match["key"].strip().lower()
         # A connection string can start after prose on the same line.
-        entry = _CONNECTION_ENTRY.fullmatch(key) if fields else _CONNECTION_ENTRY.search(key)
+        entry = _CONNECTION_ENTRY.fullmatch(key) if continued else _CONNECTION_ENTRY.search(key)
         if entry is not None:
             value = quoted[1:-1] if quoted is not None else bare
             # A later empty duplicate must not erase an earlier nonempty value.

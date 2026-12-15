@@ -271,28 +271,42 @@ def _prefix_keeps_words(key: str, take: int) -> bool:
 
 
 def _covering_span(left: str, right: str) -> tuple[int, int] | None:
-    """Named word that spans this gap and covers a recognized word on the right.
+    """Return the longest named word spanning the gap without breaking known words.
 
     The return value is ``(chars from the left, chars from the right)``.
-    ``now`` does not cover ``was``. ``into`` covers ``in`` + ``to``, and
-    reversed ``toor`` covers ``to`` + ``or`` when more letters follow ``or``.
-    The longest cover wins.
+    For example, ``into`` covers ``in`` + ``to``, and ``toor`` covers
+    ``to`` + ``or`` when more letters follow ``or``.
     """
 
     if not left or not right:
         return None
-    recognized = _recognized_prefix_length(right)
-    min_right = recognized if recognized else 1
+    right_word = _recognized_prefix_length(right)
     best: tuple[int, int] | None = None
     best_len = 0
     max_left = min(len(left), _MAX_SEGMENT - 1)
-    for take_left in range(1, max_left + 1):
+    left_word = next(
+        (
+            size
+            for size in range(min(len(left), _MAX_SEGMENT), 0, -1)
+            if left[-size:] in _NAMED_LEXICON
+        ),
+        0,
+    )
+    # Keep the observed boundary in ``now`` + ``as``, even within fused runs.
+    min_left = max(1, left_word) if right_word else 1
+    for take_left in range(min_left, max_left + 1):
         suffix = left[-take_left:]
         max_right = min(len(right), _MAX_SEGMENT - take_left)
-        for take_right in range(min_right, max_right + 1):
-            if suffix + right[:take_right] not in _NAMED_LEXICON:
+        for take_right in range(1, max_right + 1):
+            word = suffix + right[:take_right]
+            if word not in _NAMED_LEXICON:
                 continue
-            if not _prefix_keeps_words(right, take_right):
+            # In ``edirrev`` + ``oruoy``, the short ``or`` is incidental.
+            # The gap follows an incomplete word and ``edirrevo`` spans it.
+            restores_reverse = not left_word and word in _REVERSED_LEXICON
+            if not restores_reverse and (
+                take_right < right_word or not _prefix_keeps_words(right, take_right)
+            ):
                 continue
             cover = take_left + take_right
             if cover > best_len:
@@ -304,13 +318,12 @@ def _covering_span(left: str, right: str) -> tuple[int, int] | None:
 class _Run:
     """One piece of a delimiter-bounded run, after named-word gaps are glued."""
 
-    __slots__ = ("glued", "groups", "keys", "protected")
+    __slots__ = ("groups", "keys", "protected")
 
     def __init__(self, group: str, key: str) -> None:
         self.groups = [group]
         self.keys = [key]
         self.protected: list[tuple[int, int]] = []
-        self.glued = False
 
     def text(self) -> str:
         return "".join(self.groups)
@@ -327,21 +340,30 @@ def _collapse_named_gaps(groups: list[str], keys: list[str]) -> list[_Run]:
     """
 
     runs = [_Run(groups[0], keys[0])]
+    key_length = len(keys[0])
+    tail = keys[0][-_MAX_SEGMENT:]
     for group, key in zip(groups[1:], keys[1:], strict=True):
         run = runs[-1]
         cover = None
         if len(run.groups[-1]) >= 2 and len(group) >= 2:
-            cover = _covering_span(run.key(), key)
+            cover = _covering_span(tail, key)
         if cover is None:
             runs.append(_Run(group, key))
+            key_length = len(key)
+            tail = key[-_MAX_SEGMENT:]
             continue
         take_left, take_right = cover
-        start = len(run.key()) - take_left
-        end = len(run.key()) + take_right
+        start = key_length - take_left
+        end = key_length + take_right
+        # Each cover crosses a later gap and ends beyond the earlier covers.
+        # Merge overlapping interiors so segmentation can walk them in order.
+        while run.protected and start < run.protected[-1][1]:
+            start = min(start, run.protected.pop()[0])
         run.groups.append(group)
         run.keys.append(key)
         run.protected.append((start, end))
-        run.glued = True
+        key_length += len(key)
+        tail = (tail + key[-_MAX_SEGMENT:])[-_MAX_SEGMENT:]
     return runs
 
 
@@ -351,12 +373,13 @@ def _segment_respecting(key: str, protected: list[tuple[int, int]]) -> list[str]
     parts = _segment_key(key)
     if parts is None or not protected:
         return parts
-    boundary = 0
+    boundary = span = 0
     for part in parts[:-1]:
         boundary += len(part)
-        for start, end in protected:
-            if start < boundary < end:
-                return None
+        while span < len(protected) and protected[span][1] <= boundary:
+            span += 1
+        if span < len(protected) and protected[span][0] < boundary:
+            return None
     return parts
 
 
@@ -373,7 +396,7 @@ def _emit_run(run: _Run) -> str:
 def _emit_runs(runs: list[_Run]) -> str:
     if len(runs) == 1:
         return _emit_run(runs[0])
-    if not any(run.glued for run in runs):
+    if not any(run.protected for run in runs):
         groups = [run.groups[0] for run in runs]
         return _read_groups(groups, _boundary_key("".join(groups)))
     key = "".join(run.key() for run in runs)
@@ -413,9 +436,6 @@ def _resolve_span(span: str) -> str:
 
     keys = [_boundary_key(group) for group in groups]
     runs = _collapse_named_gaps(groups, keys)
-    if len(runs) == 1 and not runs[0].glued:
-        return _read_groups(groups, key)
-
     # Keep a gap between recognized words even when either side is fused.
     # A gap inside a longer named word was glued above.
     run_keys = [run.key() for run in runs]

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.2 — 2026-12-15
+
+- Give a rejoined base64 carrier priority over its fragments, including uneven joins and joins restored after removing or folding a separator. Independent carriers retain their repair slots in source order.
+- Preserve observed boundaries between fused word runs and keep marks inside reversed instruction words. Normalize repeated marks in linear time.
+- Parse numeric connection-string qualifiers as part of the field name. Apply whole-name matching after any first assignment in the run.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043**. This release reused the bundled model and used the corpus for measurement only. Spaces-to-hyphens and unmarked reversed phone, Aadhaar, card, and PAN values stay open. [Verification summary](FIX0102-SUMMARY.md)
+
 ## 0.10.1 — 2026-12-14
 
 - Rank base64 repairs in source order for every eligible one-gap join. Charge each spelling once, preserve independent copies of joined halves, and repair joins with identical damaged halves.

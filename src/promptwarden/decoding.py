@@ -13,6 +13,7 @@ from urllib.parse import quote, unquote_to_bytes
 from promptwarden.carrier import MAX_REPAIR_CHARS, REPAIR_COST, recover_prose, repair_alphabet
 from promptwarden.compose import encoding_surface
 from promptwarden.context import _QUOTED
+from promptwarden.normalize import delete_ignorables
 from promptwarden.reversal import char_reverse, masked_surface, word_reverse
 
 # Four layers cover three transport wrappers around an already encoded input.
@@ -36,6 +37,8 @@ _ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 _BROKEN_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _FORM_SPACE = re.compile(r"(?<=[A-Za-z0-9])\+(?=[A-Za-z0-9%])")
 _URI_SEPARATORS = frozenset("/?&=#")
+# Unicode whitespace that compatibility-folds to one ASCII space.
+_COMPAT_SPACES = dict.fromkeys((0x00A0, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000), " ")
 
 
 def _base64(token: str) -> bytes:
@@ -73,39 +76,45 @@ def _preserve_escape_order(match: re.Match[str]) -> str:
     return token
 
 
-def _surfaces(text: str, *, root: bool) -> Iterator[tuple[str, str]]:
-    """Yield ``(text, origin)`` views. ``origin`` is ``source`` or ``reverse``.
+def _surfaces(text: str, *, root: bool) -> Iterator[tuple[str, bool]]:
+    """Yield strict views with a flag for source-order alphabet repair."""
 
-    The rejoin view of the source-order window stays ``source``, so a carrier
-    that is contiguous only after separators or ignorables are removed can
-    still be repaired. Reversed copies stay ``reverse`` and are not repaired.
-    """
     masked = masked_surface(text)
-    yield masked, "source"
     # Intact tokens can occur anywhere in a document. Cap the extra copies
     # for case-preserving repair/reversal, including when one token is huge.
     sample = masked[:SURFACE_CHARS]
-    seen = {sample}
-    reversible = (
-        _URL_TOKEN.sub(_preserve_escape_order, sample) if root and "%" in sample else sample
-    )
-    transforms = (None, char_reverse, word_reverse) if root else (None,)
-    for transform in transforms:
-        view = sample
-        origin = "source"
-        if transform is not None:
-            view = masked_surface(transform(reversible))
-            origin = "reverse"
-            if view in seen:
-                continue
-            seen.add(view)
-            yield view, origin
+    rejoined = delete_ignorables(sample)
+    if not rejoined.isascii():
+        rejoined = rejoined.translate(_COMPAT_SPACES)
+    # Use this view for repair order so raw fragments cannot compete with
+    # their carrier. Keep it separate from other changes such as padding joins
+    # and lookalike folding, which can change an otherwise complete spelling.
+    eligible = sample if rejoined == sample else masked_surface(rejoined)
+    yield masked, eligible == sample
+    if eligible != sample:
+        yield eligible, True
+
+    seen = {sample, eligible}
+    repaired = encoding_surface(rejoined)
+    if repaired != rejoined and (repaired := masked_surface(repaired)) not in seen:
+        seen.add(repaired)
+        yield repaired, True
+
+    if not root:
+        return
+    reversible = _URL_TOKEN.sub(_preserve_escape_order, sample) if "%" in sample else sample
+    for transform in (char_reverse, word_reverse):
+        view = masked_surface(transform(reversible))
+        if view in seen:
+            continue
+        seen.add(view)
+        yield view, False
         repaired = encoding_surface(view)
         if repaired != view:
             repaired = masked_surface(repaired)
             if repaired not in seen:
                 seen.add(repaired)
-                yield repaired, origin
+                yield repaired, False
 
 
 class _Base64Gap(NamedTuple):
@@ -160,16 +169,12 @@ def _repair_tokens(spans: list[_RepairSpan], failed: set[str] | None = None) -> 
     """Order repairs on one surface and exclude competing halves of a join."""
 
     eligible = spans if failed is None else [span for span in spans if span.token in failed]
-    contiguous = {span.start: span.token for span in spans if span.gap is None}
-    # Two distinct repairable halves compete with their join. Only those
-    # occurrences are excluded, so a standalone copy can still be repaired.
+    # Any eligible fragment of a join with unequal halves competes with that join.
+    # Only these occurrences are excluded, so a standalone copy can still be repaired.
     suppressed: set[int] = set()
     for span in eligible:
-        if (gap := span.gap) is not None:
-            left = contiguous.get(gap.start)
-            right = contiguous.get(gap.right_start)
-            if left is not None and right is not None and left != right:
-                suppressed.update((gap.start, gap.right_start))
+        if (gap := span.gap) is not None and not gap.equal_halves:
+            suppressed.update((gap.start, gap.right_start))
     for span in eligible:
         if span.gap is not None or span.start not in suppressed:
             yield span.token
@@ -226,6 +231,11 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
     alphabets: dict[str, dict[str, tuple[int, ...]] | None] = {}
 
     def alphabet_for(token: str) -> dict[str, tuple[int, ...]] | None:
+        # Reject impossible lengths before a join can reserve a repair slot
+        # or displace a fragment. Alphabet substitutions leave padding intact.
+        remainder = len(token) % 4
+        if remainder == 1 or (remainder and token.endswith("=")):
+            return None
         if token not in alphabets:
             alphabets[token] = repair_alphabet(token)
         return alphabets[token]
@@ -233,10 +243,10 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
     def prepared_surfaces(
         parent: str, *, root: bool
     ) -> Iterator[tuple[str, list[_Base64Gap], list[_RepairSpan]]]:
-        for surface, origin in _surfaces(parent, root=root):
+        for surface, repair in _surfaces(parent, root=root):
             gaps = list(_base64_gaps(surface))
             spans: list[_RepairSpan] = []
-            if origin == "source":
+            if repair:
                 # Inspect one character past the window so a token cut by it
                 # cannot look complete.
                 for match in _B64.finditer(surface, 0, SURFACE_CHARS + 1):
@@ -255,7 +265,7 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
 
     root_surfaces = list(prepared_surfaces(text, root=True))
     # Reserve strict attempts and repair charges for the first two distinct
-    # eligible spellings across the source-order root views.
+    # eligible spellings on the source-order root views.
     root_repairs = dict.fromkeys(
         token for _, _, spans in root_surfaces for token in _repair_tokens(spans)
     )
@@ -280,13 +290,13 @@ def decoded_groups(text: str) -> Iterator[tuple[str, ...]]:
 
     while queue and len(attempted) < MAX_ATTEMPTS:
         parent, depth = queue.popleft()
-        surfaces = root_surfaces if depth == 0 else prepared_surfaces(parent, root=False)
+        surfaces = root_surfaces if depth == 0 else list(prepared_surfaces(parent, root=False))
+        possible_repairs = {token for _, _, spans in surfaces for token in _repair_tokens(spans)}
+        pending_repairs = set(failed_repairs)
+        pending_repairs.update(possible_repairs & failed_base64_utf8)
         for index, (surface, gaps, spans) in enumerate(surfaces):
             if len(attempted) >= MAX_ATTEMPTS:
                 break
-            possible_repairs = set(_repair_tokens(spans))
-            pending_repairs = set(failed_repairs)
-            pending_repairs.update(possible_repairs & failed_base64_utf8)
             skipped: dict[tuple[str, str], None] = {}
             yielded: list[str] = []
             filler_ceiling = filler_limit(len(pending_repairs))
