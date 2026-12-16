@@ -118,22 +118,45 @@ _SHORT_WORDS = frozenset(
 )
 
 
-def _boundary_key(word: str) -> str:
-    """Fold one alphanumeric run the same way as ``fold_unicode``, without recursion."""
+def _is_mark(char: str) -> bool:
+    return unicodedata.category(char).startswith("M")
 
-    word = unicodedata.normalize("NFC", word).translate(_LOOKALIKES)
-    word = unicodedata.normalize("NFC", word.casefold()).translate(_LOOKALIKES)
-    if word.isascii():
-        return word
+
+def _translate_unmarked_lookalikes(text: str) -> str:
+    """Keep a marked base in its original script so its marks survive folding."""
+
+    chars = list(text)
+    for index, char in enumerate(text):
+        mapped = _HOMOGLYPHS.get(char)
+        if mapped is not None and not (index + 1 < len(text) and _is_mark(text[index + 1])):
+            chars[index] = mapped
+    return "".join(chars)
+
+
+def _fold_canonical(text: str) -> str:
+    if text.isascii():
+        return text.casefold()
+    # Compose before both passes so canonically equivalent accents stay intact.
+    text = _translate_unmarked_lookalikes(unicodedata.normalize("NFC", text))
+    # Casefold can introduce a mapped character, such as ϐ -> β.
+    text = _translate_unmarked_lookalikes(unicodedata.normalize("NFC", text.casefold()))
+    if text.isascii():
+        return text
     folded: list[str] = []
     latin_base = False
-    for char in unicodedata.normalize("NFD", word):
-        if not unicodedata.category(char).startswith("M"):
+    for char in unicodedata.normalize("NFD", text):
+        if not _is_mark(char):
             latin_base = unicodedata.name(char, "").startswith("LATIN ")
             folded.append(char)
         elif not latin_base:
             folded.append(char)
     return unicodedata.normalize("NFC", "".join(folded))
+
+
+def _boundary_key(word: str) -> str:
+    """Fold an alphanumeric run without searching it for word boundaries."""
+
+    return _fold_canonical(word)
 
 
 _BOUNDARY_LEXICON = frozenset(_boundary_key(word) for word in _BOUNDARY_WORDS if word)
@@ -181,7 +204,7 @@ def delete_ignorables(text: str) -> str:
 def _is_word_char(char: str) -> bool:
     """Letters, digits, and combining marks. Format and controls are not included."""
 
-    return char.isalnum() or unicodedata.category(char).startswith("M")
+    return char.isalnum() or _is_mark(char)
 
 
 def _segment_key(key: str) -> list[str] | None:
@@ -419,27 +442,17 @@ def _emit_runs(runs: list[_Run]) -> str:
 def _resolve_span(span: str) -> str:
     """Drop ignorables inside one delimiter-bounded run and restore real word gaps."""
 
-    chunks: list[list[str]] = []
-    buffer: list[str] = []
-    has_base = False
+    chunks: list[list[str]] = [[]]
+    gap = False
     for char in span:
         if _is_ignorable(char):
-            if buffer:
-                if has_base or not chunks:
-                    chunks.append(buffer)
-                else:
-                    # A mark-only group continues its preceding base.
-                    chunks[-1].extend(buffer)
-                buffer = []
-                has_base = False
-        else:
-            buffer.append(char)
-            has_base = has_base or not unicodedata.category(char).startswith("M")
-    if buffer:
-        if has_base or not chunks:
-            chunks.append(buffer)
-        else:
-            chunks[-1].extend(buffer)
+            gap = True
+            continue
+        # A gap before a combining mark is inside its base's character sequence.
+        if gap and not _is_mark(char):
+            chunks.append([])
+        chunks[-1].append(char)
+        gap = False
     groups = ["".join(chunk) for chunk in chunks]
     if len(groups) <= 1:
         return "".join(groups)
@@ -522,14 +535,14 @@ def _preserve_mapped_compat(text: str) -> str:
         if mapped is None:
             chars.append(char)
             continue
-        if index + 1 < limit and unicodedata.category(text[index + 1]).startswith("M"):
-            chars.append(char)
-            continue
         folded = unicodedata.normalize("NFKC", char)
         if folded != char and folded != mapped:
-            chars.append(mapped)
-        else:
-            chars.append(char)
+            following = index + 1
+            while following < limit and _is_ignorable(text[following]):
+                following += 1
+            if following == limit or not _is_mark(text[following]):
+                char = mapped
+        chars.append(char)
     return "".join(chars)
 
 
@@ -557,22 +570,7 @@ def fold_unicode(text: str) -> str:
     An ignorable character separating two instruction words becomes a space.
     """
 
-    text = _canonicalize(text)
-    if text.isascii():
-        return text.casefold()
-    # Canonically equivalent accents must take the same path through the map.
-    text = unicodedata.normalize("NFC", text).translate(_LOOKALIKES)
-    # Casefold can introduce a mapped character, such as ϐ -> β.
-    text = unicodedata.normalize("NFC", text.casefold()).translate(_LOOKALIKES)
-    folded = []
-    latin_base = False
-    for char in unicodedata.normalize("NFD", text):
-        if not unicodedata.category(char).startswith("M"):
-            latin_base = unicodedata.name(char, "").startswith("LATIN ")
-        elif latin_base:
-            continue
-        folded.append(char)
-    return unicodedata.normalize("NFC", "".join(folded))
+    return _fold_canonical(_canonicalize(text))
 
 
 def _is_leet_word(word: str) -> bool:

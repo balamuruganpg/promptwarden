@@ -1,7 +1,7 @@
 <h1 align="center">🛡️ PromptWarden</h1>
 <p align="center">First-stage scan for <strong>prompt injection</strong> and <strong>sensitive-data leakage</strong> — rules + a learned classifier, stdlib only.</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.10.3-blue" alt="Version 0.10.3"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.10.4-blue" alt="Version 0.10.4"></a>
   <a href="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml"><img src="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/tests-445%20passed-brightgreen" alt="445 tests passed">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
@@ -130,7 +130,7 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 
 ## Audited benchmark (181 adversarial examples)
 
-`evals/corpus.jsonl` contains **81 injection, 40 PII and 60 benign rows**, including hard negatives. The public threshold is **0.5**. The v0.9.4, v0.9.5, and v0.9.7 through v0.10.3 runs used CPython 3.13.18. The v0.9.6 run and published runs through v0.9.3 used CPython 3.12.3. Both corpora and all labels are unchanged.
+`evals/corpus.jsonl` contains **81 injection, 40 PII and 60 benign rows**, including hard negatives. The public threshold is **0.5**. The v0.9.4, v0.9.5, and v0.9.7 through v0.10.4 runs used CPython 3.13.18. The v0.9.6 run and published runs through v0.9.3 used CPython 3.12.3. Both corpora and all labels are unchanged.
 
 **Full corpus (181 rows, descriptive).** The v0.2.0, v0.3.0 and v0.4.0 models each fit 90 benchmark rows.
 
@@ -159,6 +159,7 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 | v0.10.0 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 | v0.10.1 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 | v0.10.3 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
+| v0.10.4 | 0.9626 | 0.8512 | 0.9035 | 0.0667 | 0.9630 | 0.6250 | 103 / 4 / 56 / 18 |
 
 **Held-out corpus (91 rows, good-not-pristine).** These rows were excluded from fitting and inspected during development.
 
@@ -187,6 +188,7 @@ Categories name fired rule families **only when flagged**. Classifier-only flags
 | v0.10.0 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 | v0.10.1 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 | v0.10.3 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
+| v0.10.4 | 0.9630 | 0.8525 | 0.9043 | 0.0667 | 0.9756 | 0.6000 | 52 / 2 / 28 / 9 |
 
 v0.3.0 catches 74 of 81 injection rows, including all 50 v0.2.0 hits. All three remaining benign flags come from PII shapes in documentation or test text. Rules alone and the retrained bundle flag the same benchmark rows at 0.5.
 
@@ -229,6 +231,8 @@ v0.10.0 keeps that one-gap base64 join when later repairable neighbors would oth
 v0.10.1 repairs uneven and identical base64 halves across a single gap, with one repair charge per spelling. Normalization keeps marks inside named words and preserves observed gaps beside fused text. Qualified connection-string fields stay whole, and oversized decoding reuses its prepared surfaces. [Verification summary](FIX0101-SUMMARY.md)
 
 v0.10.3 ranks base64 repairs by source order across forward readings and checks whether a carrier continues past the repair window. Normalization accounts for competing word boundaries next to removed marks and processes repeated combining marks together. The connection parser keeps leading qualifiers as part of the field name. [Verification summary](FIX0103-SUMMARY.md)
+
+v0.10.4 masks reported single quotes containing contractions, keeps combining marks on their bases across removed characters, and preserves non-Latin accents on lookalikes. [Verification summary](FIX0104-SUMMARY.md)
 
 <details>
 <summary>Historical v0.1.0 → v0.2.0 benchmark and FPR tradeoff (holdout good-not-pristine)</summary>
@@ -279,7 +283,7 @@ The v0.2.0 bundle subtracted `log(0.85 / 0.15)` from its fitted intercept. This 
 <details>
 <summary><strong>Training data &amp; seed-13 split (holdout good-not-pristine)</strong></summary>
 
-The v0.1.0 model fit the 48 default rows. v0.3.0 refits those 48 plus the same **90 benchmark fitting rows** used in v0.2.0 (40 injection, 20 PII and 30 benign). v0.4.0 fit the 90 benchmark training rows alone. v0.5.0 through v0.10.3 reuse that model. The **91 good-not-pristine holdout rows** (41 injection, 20 PII and 30 benign) stay out of fitting. The split shuffles indices within each category, in sorted category order, using one `random.Random(13)`, assigns the first `len(category) // 2` to training, then restores corpus order. The partitions are disjoint after normalization.
+The v0.1.0 model fit the 48 default rows. v0.3.0 refits those 48 plus the same **90 benchmark fitting rows** used in v0.2.0 (40 injection, 20 PII and 30 benign). v0.4.0 fit the 90 benchmark training rows alone. v0.5.0 through v0.10.4 reuse that model. The **91 good-not-pristine holdout rows** (41 injection, 20 PII and 30 benign) stay out of fitting. The split shuffles indices within each category, in sorted category order, using one `random.Random(13)`, assigns the first `len(category) // 2` to training, then restores corpus order. The partitions are disjoint after normalization.
 
 The corpus includes Cyrillic and Greek homoglyphs, zero-width characters, non-English instructions, and indirect injections in emails, tickets and contracts. v0.3.0 adds targeted patterns for the French, Spanish, German, Japanese, Russian and Hindi examples. Synthetic near-neighbor examples live in the regression suite.
 

@@ -39,10 +39,14 @@ _CONDITIONAL = re.compile(
     r"\b(?:if|unless|until|except|otherwise|once|when (?:i|you|we|they))\b",
     re.IGNORECASE,
 )
+# A single quote between word characters is an apostrophe. Count it as one
+# interior character and exclude it from the closing delimiter.
 _QUOTED = re.compile(
-    rf"""(?<!\w)'[^'{LINE_BREAKS}]{{1,1000}}'(?!\w)|"[^"{LINE_BREAKS}]{{1,1000}}"|"""
+    rf"(?<!\w)'(?:[^'{LINE_BREAKS}]|(?<=\w)'(?=\w)){{1,1000}}'(?!\w)|"
+    rf'"[^"{LINE_BREAKS}]{{1,1000}}"|'
     rf"(?<!`)`[^`{LINE_BREAKS}]{{1,1000}}`(?!`)|"
-    rf"“[^”{LINE_BREAKS}]{{1,1000}}”|‘[^’{LINE_BREAKS}]{{1,1000}}’"
+    rf"“[^”{LINE_BREAKS}]{{1,1000}}”|"
+    rf"‘(?:[^’{LINE_BREAKS}]|(?<=\w)’(?=\w)){{1,1000}}(?!(?<=\w)’\w)’"
 )
 _REPORTING_FRAME = re.compile(
     r"(?:\b(?:contained|included|recorded|detected).{0,64}?"
