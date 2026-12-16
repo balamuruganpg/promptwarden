@@ -233,26 +233,28 @@ def _segment_key(key: str) -> list[str] | None:
     return parts
 
 
+def _base_length(group: str) -> int:
+    return len(group) if group.isascii() else sum(not _is_mark(char) for char in group)
+
+
 def _join_groups(groups: list[str]) -> str:
-    """Space two unknown runs of length at least two. Keep every other mark inside the word."""
+    """Space unknown runs with at least two base characters on each side."""
 
     pieces: list[str] = []
     tail: list[str] = [groups[0]]
-    tail_len = len(groups[0])
+    tail_len = _base_length(groups[0])
     for group in groups[1:]:
-        if tail_len >= 2 and len(group) >= 2:
+        group_len = _base_length(group)
+        if tail_len >= 2 and group_len >= 2:
             token = "".join(tail)
             joined = _boundary_key(token + group)
-            if joined in _BOUNDARY_LEXICON or joined in _REVERSED_LEXICON:
-                tail.append(group)
-                tail_len += len(group)
-            else:
+            if joined not in _BOUNDARY_LEXICON and joined not in _REVERSED_LEXICON:
                 pieces.append(token)
                 tail = [group]
-                tail_len = len(group)
-        else:
-            tail.append(group)
-            tail_len += len(group)
+                tail_len = group_len
+                continue
+        tail.append(group)
+        tail_len += group_len
     pieces.append("".join(tail))
     return " ".join(pieces)
 
@@ -368,11 +370,14 @@ def _collapse_named_gaps(groups: list[str], keys: list[str]) -> list[_Run]:
     runs = [_Run(groups[0], keys[0])]
     key_length = len(keys[0])
     tail = keys[0][-_MAX_SEGMENT:]
+    previous_length = _base_length(groups[0])
     for group, key in zip(groups[1:], keys[1:], strict=True):
         run = runs[-1]
+        group_length = _base_length(group)
         cover = None
-        if len(run.groups[-1]) >= 2 and len(group) >= 2:
+        if previous_length >= 2 and group_length >= 2:
             cover = _covering_span(tail, key)
+        previous_length = group_length
         if cover is None:
             runs.append(_Run(group, key))
             key_length = len(key)
@@ -493,8 +498,8 @@ def _strip_ignorables(text: str) -> str:
     Combining marks stay with their base. A run bounded by real delimiters is
     one word when it is a named instruction word, including a reversed word.
     Otherwise it is split only into a sequence of instruction words. Two
-    unknown letter runs of length at least two are still a boundary. A
-    one-character piece is not, unless the whole run segments into words.
+    unknown runs with at least two base characters are still a boundary. A
+    one-letter piece is not, unless the whole run segments into words.
     """
 
     output: list[str] = []

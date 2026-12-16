@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.5 — 2026-12-16
+
+- Count base characters when deciding whether to turn an ignorable gap into a word boundary. Precomposed and decomposed accents produce the same boundary.
+- Keep apostrophes after marked letters inside reported straight and curly single quotes.
+- Accept tabs and repeated spaces within same-line reporting phrases.
+- Resolve neighboring context masks in one call so applying the view again preserves the result.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043**. [Verification summary](FIX0105-SUMMARY.md)
+
 ## 0.10.4 — 2026-12-16
 
 - Mask the full span of a reported straight or curly single quote that contains a contraction, within the existing line, length and context limits.
