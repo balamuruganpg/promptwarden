@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.6 — 2026-12-18
+
+- Preserve ordinary word boundaries across ignorable characters when a partial lexicon match across the gap lacks recognized neighboring words. For example, `sea` and `turtle` separated by a zero-width space normalize to `sea turtle`.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. The seed-13 holdout measured **TP 52, FP 2, TN 28, FN 9**, with **F1 0.9043**. [Verification summary](FIX0106-SUMMARY.md)
+
 ## 0.10.5 — 2026-12-16
 
 - Count base characters when deciding whether to turn an ignorable gap into a word boundary. Precomposed and decomposed accents produce the same boundary.

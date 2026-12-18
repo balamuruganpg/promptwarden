@@ -326,6 +326,14 @@ def _covering_span(left: str, right: str) -> tuple[int, int] | None:
             word = suffix + right[:take_right]
             if word not in _NAMED_LEXICON:
                 continue
+            if take_left < len(left) and take_right < len(right):
+                # An overlap inside both runs (e.g. "at" in "sea turtle")
+                # needs recognizable adjacent words to justify gluing the gap.
+                before, after = left[:-take_left], right[take_right:]
+                if (before not in _NAMED_LEXICON and _segment_key(before) is None) or (
+                    after not in _NAMED_LEXICON and _segment_key(after) is None
+                ):
+                    continue
             if take_right < right_word or not _prefix_keeps_words(right, take_right):
                 # A substantial fragment can outweigh an incidental prefix
                 # on the right. A forward repair must leave recognized words
