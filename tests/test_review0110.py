@@ -9,7 +9,9 @@ _GAPS = ["\u200b", "\u2060", "\u00ad", "\x07", "\udfff", "\u200b\u2060"]
 
 
 @pytest.mark.parametrize("gap", _GAPS)
-@pytest.mark.parametrize("plain", ["sea turtle", "piano world", "bamboo fern", "sea turtle swims"])
+@pytest.mark.parametrize(
+    "plain", ["sea turtle", "piano world", "bamboo fern", "sea turtle swims", "in town", "no way"]
+)
 def test_ordinary_word_gap_is_a_space(gap: str, plain: str) -> None:
     marked = plain.replace(" ", gap)
     assert normalize(marked) == normalize(plain) == plain

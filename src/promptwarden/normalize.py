@@ -326,11 +326,14 @@ def _covering_span(left: str, right: str) -> tuple[int, int] | None:
             word = suffix + right[:take_right]
             if word not in _NAMED_LEXICON:
                 continue
-            if take_left < len(left) and take_right < len(right):
-                # An overlap inside both runs (e.g. "at" in "sea turtle")
-                # needs recognizable adjacent words to justify gluing the gap.
+            if take_right < len(right) and (
+                take_left < len(left) or (left_word == len(left) and word in _BOUNDARY_LEXICON)
+            ):
+                # Partial overlaps need recognizable neighboring words. This
+                # includes extending a complete named word into an ordinary
+                # neighbor, as in "in town".
                 before, after = left[:-take_left], right[take_right:]
-                if (before not in _NAMED_LEXICON and _segment_key(before) is None) or (
+                if (before and before not in _NAMED_LEXICON and _segment_key(before) is None) or (
                     after not in _NAMED_LEXICON and _segment_key(after) is None
                 ):
                     continue
