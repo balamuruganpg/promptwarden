@@ -106,7 +106,7 @@ _DIGIT_RUN = re.compile(r"[0-9]{3}")
 
 # A single horizontal separator joins letters. Wider gaps and line breaks
 # preserve word and control-syntax boundaries.
-_SPACED = re.compile(r"(?<![\w-])[a-z013457](?:[ \t][a-z013457]){3,}(?![\w-])")
+_SPACED = re.compile(r"(?<!\w)[a-z013457](?:[ \t][a-z013457]){3,}(?!\w)")
 _HYPHEN_SPLIT = re.compile(r"(?<![\w-])[a-z013457]{1,2}(?:-[a-z013457]{1,2}){2,}(?![\w-])")
 _PUNCT_SPLIT = re.compile(
     r"(?<![\w._·])[a-z013457](?P<separator>[._·])[a-z013457]"
@@ -430,7 +430,9 @@ def _emit_run(run: _Run) -> str:
     if key in _BOUNDARY_LEXICON or key in _REVERSED_LEXICON:
         return run.text()
     parts = _segment_respecting(key, run.protected)
-    if parts is not None:
+    # Restoring an observed gap can isolate an intact word such as "noon".
+    # Require more than short word fragments before splitting an intact run.
+    if parts is not None and (run.protected or any(len(part) > 2 for part in parts)):
         return " ".join(parts)
     return run.text()
 

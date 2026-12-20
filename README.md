@@ -1,7 +1,7 @@
 <h1 align="center">🛡️ PromptWarden</h1>
 <p align="center">First-stage scan for <strong>prompt injection</strong> and <strong>sensitive-data leakage</strong> — rules + a learned classifier, stdlib only.</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.10.7-blue" alt="Version 0.10.7"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.10.8-blue" alt="Version 0.10.8"></a>
   <a href="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml"><img src="https://github.com/balamuruganpg/promptwarden/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/tests-445%20passed-brightgreen" alt="445 tests passed">
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">

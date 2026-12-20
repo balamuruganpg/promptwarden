@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.8 — 2026-12-20
+
+- Preserve intact ordinary words such as `noon` when restoring an ignorable word gap.
+- Repair horizontally spaced letters next to a compound hyphen, including tabs.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. [Verification summary](FIX0115-SUMMARY.md)
+
 ## 0.10.7 — 2026-12-20
 
 - Preserve the ordinary word boundaries in `in town` and `no way` across ignorable gaps. A partial lexicon overlap following a complete recognized word requires a recognizable remainder before joining the gap.
