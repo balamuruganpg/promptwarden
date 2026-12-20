@@ -60,6 +60,8 @@ Surrogate code points (category Cs) follow the same deletion and word-boundary r
 
 It then translates unmarked lookalikes using the finite Cyrillic/Greek map below and applies Unicode `str.casefold()`. Translation precedes casefolding so Greek `Υ` becomes `y` while `υ` becomes `u`. A final pass through the same map folds characters introduced by casefolding (for example `ϐ` casefolds to `β`, then maps to `b`). Both passes keep a Cyrillic or Greek base in its script when it carries a combining mark, so Cyrillic `о` retains its stress mark in `мо́ре`. Latin combining marks are stripped after that. Spaced letters, short hyphen and punctuation splits, and leetspeak are repaired on the folded text. The operation is idempotent. It does not transliterate whole languages, strip non-Latin accents, rewrite digits, or decode URL escapes.
 
+An observed gap following the article `the` before a multi-character m-initial word remains a word boundary. A gap inside the complete pronoun `them` is still removed.
+
 The table gives the complete explicit source map and its final Latin output after casefolding. Characters absent from the table undergo NFKC, format and control removal, ordinary casefolding, and mapping of any resulting listed characters.
 
 | Latin output | Cyrillic sources | Greek sources |
@@ -241,7 +243,7 @@ v0.3.0 rules catch four paraphrases missed by v0.2.0. They cover pretending prio
 
 Every rule signal name appears at least once. No benign row fires a rule. Secrets in the file are shapes and documentation samples (`jane.doe@example.com`, `AKIAIOSFODNN7EXAMPLE`, a Verhoeff-valid synthetic Aadhaar `2345 6789 0124`, the header `BEGIN RSA PRIVATE KEY` with the body `not-a-real-key`).
 
-v0.7.0 ships the model fitted by v0.4.0 on the 90 seed-13 benchmark training rows (40 injection, 20 PII and 30 benign). The 48 default examples and the 91 benchmark holdout rows were excluded from that fit. v0.5.0 through v0.10.8 reuse those parameters. The training script in a v0.4.0 checkout reproduces the fit with the original rule features.
+v0.7.0 ships the model fitted by v0.4.0 on the 90 seed-13 benchmark training rows (40 injection, 20 PII and 30 benign). The 48 default examples and the 91 benchmark holdout rows were excluded from that fit. v0.5.0 through v0.10.9 reuse those parameters. The training script in a v0.4.0 checkout reproduces the fit with the original rule features.
 
 `evaluate.stratified_half` fixes the split of `evals/corpus.jsonl` (181 rows):
 

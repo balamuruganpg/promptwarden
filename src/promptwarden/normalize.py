@@ -295,6 +295,14 @@ def _prefix_keeps_words(key: str, take: int) -> bool:
     return True
 
 
+def _article_gap(left: str, right: str) -> bool:
+    """Preserve an observed gap after ``the`` before an m-initial word."""
+
+    # Extending the article to "them" can consume the first letter of an
+    # intact following word. A lone "m" still completes the pronoun.
+    return left == "the" and len(right) > 1 and right.startswith("m")
+
+
 def _covering_span(left: str, right: str) -> tuple[int, int] | None:
     """Return the longest named word spanning the gap without breaking known words.
 
@@ -303,7 +311,7 @@ def _covering_span(left: str, right: str) -> tuple[int, int] | None:
     ``to`` + ``or`` when more letters follow ``or``.
     """
 
-    if not left or not right:
+    if not left or not right or _article_gap(left, right):
         return None
     right_word = _recognized_prefix_length(right)
     best: tuple[int, int] | None = None
@@ -481,8 +489,8 @@ def _resolve_span(span: str) -> str:
 
     keys = [_boundary_key(group) for group in groups]
     runs = _collapse_named_gaps(groups, keys)
-    # Keep a gap between recognized words even when either side is fused.
-    # A gap inside a longer named word was glued above.
+    # Keep the article's observed gap and gaps between recognized words even
+    # when either side is fused. Other named-word gaps were glued above.
     run_keys = [run.key() for run in runs]
     named = [key in _NAMED_LEXICON for key in run_keys]
     recognized = [
@@ -492,13 +500,16 @@ def _resolve_span(span: str) -> str:
     cuts = [
         index
         for index in range(1, len(runs))
-        if recognized[index - 1]
-        and recognized[index]
-        and (
-            (named[index - 1] and named[index])
-            or (len(run_keys[index - 1]) >= 2 and len(run_keys[index]) >= 2)
+        if _article_gap(run_keys[index - 1], run_keys[index])
+        or (
+            recognized[index - 1]
+            and recognized[index]
+            and (
+                (named[index - 1] and named[index])
+                or (len(run_keys[index - 1]) >= 2 and len(run_keys[index]) >= 2)
+            )
+            and _covering_span(run_keys[index - 1], run_keys[index]) is None
         )
-        and _covering_span(run_keys[index - 1], run_keys[index]) is None
     ]
     if not cuts:
         return _emit_runs(runs)
