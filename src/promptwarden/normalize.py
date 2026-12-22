@@ -107,7 +107,12 @@ _DIGIT_RUN = re.compile(r"[0-9]{3}")
 # A single horizontal separator joins letters. Wider gaps and line breaks
 # preserve word and control-syntax boundaries.
 _SPACED = re.compile(r"(?<!\w)[a-z013457](?:[ \t][a-z013457]){3,}(?!\w)")
-_HYPHEN_SPLIT = re.compile(r"(?<![\w-])[a-z013457]{1,2}(?:-[a-z013457]{1,2}){2,}(?![\w-])")
+# A component of at least three word characters can border a split run.
+# Keep the boundary hyphen and require complete short fragments as before.
+_HYPHEN_SPLIT = re.compile(
+    r"(?:(?<![\w-])|(?<=\w{3}-))[a-z013457]{1,2}(?:-[a-z013457]{1,2}){2,}"
+    r"(?:(?![\w-])|(?=-\w{3}))"
+)
 _PUNCT_SPLIT = re.compile(
     r"(?<![\w._·])[a-z013457](?P<separator>[._·])[a-z013457]"
     r"(?:(?P=separator)[a-z013457]){2,}(?!\w|[._·]\w)"
@@ -633,7 +638,9 @@ def normalize(text: str) -> str:
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     folded = fold_unicode(text)
-    for pattern in (_SPACED, _HYPHEN_SPLIT, _PUNCT_SPLIT):
+    # Join punctuation-split words first so spacing repair cannot take their
+    # first or last letter across an adjacent word's horizontal boundary.
+    for pattern in (_PUNCT_SPLIT, _SPACED, _HYPHEN_SPLIT):
         folded = pattern.sub(_join_fragments, folded)
     return _LEET_WORD.sub(
         lambda match: match[0].translate(_LEET) if _is_leet_word(match[0]) else match[0], folded

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.10 — 2026-12-21
+
+- Preserve the word boundary between adjacent punctuation-split and horizontally spaced words.
+- Repair short hyphen-split fragments beside intact compound components while preserving the compound hyphens.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. [Verification summary](FIX0118-SUMMARY.md)
+
 ## 0.10.9 — 2026-12-20
 
 - Preserve the observed gap after `the` before an m-initial word, keeping ordinary phrases such as `the mat` intact.
