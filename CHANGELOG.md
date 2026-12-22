@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.12 — 2026-12-22
+
+- Join a hyphen-split word when a digit is glued to the following spaced word, and leave that spaced run unchanged.
+- Repair both sides of an underscore boundary the same way as a dot or middle dot.
+- Keep the hyphen when a spaced word and a separate hyphen-split word are both recognized.
+- Finish a dotted repair that was blocked by a glued hyphen split in the same pass, so normalization stays idempotent.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. [Verification summary](FIX0120-SUMMARY.md)
+
 ## 0.10.11 — 2026-12-22
 
 - Keep the space or tab when a one-letter hyphen-split edge sits beside a spaced word.

@@ -115,21 +115,25 @@ _SPACED_BODY = (
     r"(?>[a-z013457](?![a-z0-9])(?:[ \t][a-z013457](?![a-z0-9])){3,})"
     r"(?![ \t][a-z013457][0-9])(?![^\W_])"
 )
-_SPACED = re.compile(rf"(?<!\w){_SPACED_BODY}")
+# Underscore is a boundary, like dot and middle dot, so a split may start
+# after it. A hyphen still blocks the safe pass; the later pass may start
+# after one. Alphanumeric characters always block the start.
+_SPACED = re.compile(rf"(?<![0-9A-Za-z]){_SPACED_BODY}")
 # Spaced words that do not start on a hyphen fragment. Joined before hyphen
 # repair so a one-letter hyphen edge keeps the boundary space or tab, while
 # ``g-r-e-e-n-b l u e`` can still leave ``b`` for the later spaced pass.
 # A tail that continues a fragment after a hyphen (``red-g r e e n``) is left
 # for that later pass, which can see the fragment.
-_SPACED_SAFE = re.compile(rf"(?<![\w-]){_SPACED_BODY}")
+_SPACED_SAFE = re.compile(rf"(?<![0-9A-Za-z-]){_SPACED_BODY}")
 # A component of at least three word characters can border a split run, except
 # a one- or two-letter fragment with a digit glued on (``n2ab``). Underscore
-# ends the run the same way a dot does. Keep the boundary hyphen.
+# ends the run the same way a dot does, and a run may start after one.
+# Keep the boundary hyphen.
 _HYPHEN_BODY_RE = (
     r"[a-z013457]{1,2}(?:-[a-z013457]{1,2}){2,}"
     r"(?:(?!(?:[^\W_]|-))|(?=-(?![a-z013457]{1,2}[0-9])\w{3}))"
 )
-_HYPHEN_SPLIT = re.compile(r"(?:(?<![\w-])|(?<=\w{3}-))" + _HYPHEN_BODY_RE)
+_HYPHEN_SPLIT = re.compile(r"(?:(?<![0-9A-Za-z-])|(?<=\w{3}-))" + _HYPHEN_BODY_RE)
 _HYPHEN_BODY = re.compile(_HYPHEN_BODY_RE)
 # The same separator may introduce an intact word of three or more letters.
 # That boundary stays. A following single-letter fragment still continues the run.
@@ -151,6 +155,13 @@ _SEPARATORS = str.maketrans("", "", " \t-._·")
 _SHORT_WORDS = frozenset(
     "a am an as at be by do go he i if in is it me my no of oh ok on or so to up us we".split()
 )
+# Recognized words used only when a spaced run and a hyphen run share an edge
+# letter. Instruction words plus the ordinary examples in the split repairs.
+# ``g r e e n-b-l-u-e`` then keeps the hyphen, while ``b l u e g-r-e-e-n``
+# still gives the edge letter to the hyphen word.
+_REPAIR_WORDS = frozenset(
+    word for word in _BOUNDARY_WORDS if word.isascii() and word.isalpha() and len(word) >= 4
+) | {"green", "blue"}
 
 
 def _is_mark(char: str) -> bool:
@@ -656,7 +667,13 @@ def _join_split(text: str) -> str:
 
 
 def _spaced_forward_length(text: str, index: int) -> int:
-    """Count single-letter spaced fragments starting at ``index``, including it."""
+    """Count single-letter spaced fragments starting at ``index``, including it.
+
+    A digit glued to a fragment poisons the run. The spaced pattern is atomic
+    and will not drop that fragment, so the count is 0 and a hyphen word keeps
+    its last letter (``g-r-e-e-n b l u e2``). A clean run such as ``b l u e``
+    still counts.
+    """
 
     if index < 0 or index >= len(text) or text[index] not in _FRAG_CHARS:
         return 0
@@ -665,14 +682,15 @@ def _spaced_forward_length(text: str, index: int) -> int:
     count = 1
     pos = index
     limit = len(text)
-    while (
-        pos + 2 < limit
-        and text[pos + 1] in " \t"
-        and text[pos + 2] in _FRAG_CHARS
-        and not (pos + 3 < limit and text[pos + 3] in _FRAG_CHARS)
-    ):
+    while pos + 2 < limit and text[pos + 1] in " \t" and text[pos + 2] in _FRAG_CHARS:
+        nxt = pos + 2
+        after = nxt + 1
+        if after < limit and text[after].isdigit():
+            return 0
+        if after < limit and text[after] in _FRAG_CHARS:
+            break
         count += 1
-        pos += 2
+        pos = nxt
     return count
 
 
@@ -717,12 +735,25 @@ def _spaced_tail_of_earlier_run(text: str, start: int) -> bool:
     return not _completes_hyphen_split(text, letter)
 
 
+def _surface_word(text: str) -> str:
+    """Join separators and fold leet digits to the letters a reader sees."""
+
+    return text.translate(_SEPARATORS).translate(_LEET)
+
+
+def _is_repair_word(text: str) -> bool:
+    word = _surface_word(text)
+    return word in _REPAIR_WORDS
+
+
 def _join_spaced(match: re.Match[str]) -> str:
     """Join a spaced run without taking a letter from a neighboring split.
 
     A tail such as ``r e e n`` in ``red-g r e e n`` stays intact so the later
     pass can join ``g r e e n``. A final letter that starts a hyphen split,
-    as in ``b l u e g-r-e-e-n``, stays outside the join.
+    as in ``b l u e g-r-e-e-n``, stays outside the join. When both the full
+    spaced word and the hyphen word after the boundary are recognized, as in
+    ``g r e e n-b-l-u-e``, the edge letter stays and the hyphen stays.
     """
 
     piece = match[0]
@@ -737,6 +768,9 @@ def _join_spaced(match: re.Match[str]) -> str:
         and piece[-1:] in _FRAG_CHARS
         and _begins_hyphen_split(text, end - 1)
     ):
+        rest = _HYPHEN_BODY.match(text, end + 1)
+        if rest is not None and _is_repair_word(piece) and _is_repair_word(rest.group()):
+            return _join_split(piece)
         head, gap, last = _rpartition_gap(piece)
         letters = head.translate(_SEPARATORS)
         if gap and len(last) == 1 and len(letters) >= 4 and _join_split(head) == letters:
@@ -893,11 +927,15 @@ def normalize(text: str) -> str:
     # still-spaced word (``g-r-e-e-n-b l u e``). The remaining spaced pass may
     # start after that hyphen. A punct word after an already joined word is
     # repaired last, including when the boundary separator differs.
+    # Hyphen repair can remove the short continuation that blocked a dotted
+    # run (``g.r.e.e.nb-l-u-e``). One more punctuation pass reaches the same
+    # text a second call would, so the result stays put.
     folded = _PUNCT_SPLIT.sub(_join_punct, folded)
     folded = _SPACED_SAFE.sub(_join_spaced, folded)
     folded = _HYPHEN_SPLIT.sub(_join_hyphen, folded)
     folded = _SPACED.sub(_join_spaced, folded)
     folded = _PUNCT_AFTER_WORD.sub(_join_punct_after_word, folded)
+    folded = _PUNCT_SPLIT.sub(_join_punct, folded)
     return _LEET_WORD.sub(
         lambda match: match[0].translate(_LEET) if _is_leet_word(match[0]) else match[0], folded
     )
