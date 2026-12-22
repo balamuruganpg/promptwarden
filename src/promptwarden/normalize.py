@@ -105,18 +105,48 @@ _LEET_WORD = re.compile(r"\b[a-z013457]{3,19}\b")
 _DIGIT_RUN = re.compile(r"[0-9]{3}")
 
 # A single horizontal separator joins letters. Wider gaps and line breaks
-# preserve word and control-syntax boundaries.
-_SPACED = re.compile(r"(?<!\w)[a-z013457](?:[ \t][a-z013457]){3,}(?!\w)")
-# A component of at least three word characters can border a split run.
-# Keep the boundary hyphen and require complete short fragments as before.
-_HYPHEN_SPLIT = re.compile(
-    r"(?:(?<![\w-])|(?<=\w{3}-))[a-z013457]{1,2}(?:-[a-z013457]{1,2}){2,}"
-    r"(?:(?![\w-])|(?=-\w{3}))"
+# preserve word and control-syntax boundaries. Underscore is a separator, like
+# dot and middle dot, so it may end a run. Each letter must be a real fragment:
+# a following letter belongs to the next word, and a glued digit is not a
+# reason to drop an earlier space. The body is atomic so that digit cannot
+# shorten the run. A following token that is itself a letter plus a digit
+# still blocks a partial join (``g r e e n2`` stays spaced).
+_SPACED_BODY = (
+    r"(?>[a-z013457](?![a-z0-9])(?:[ \t][a-z013457](?![a-z0-9])){3,})"
+    r"(?![ \t][a-z013457][0-9])(?![^\W_])"
 )
+_SPACED = re.compile(rf"(?<!\w){_SPACED_BODY}")
+# Spaced words that do not start on a hyphen fragment. Joined before hyphen
+# repair so a one-letter hyphen edge keeps the boundary space or tab, while
+# ``g-r-e-e-n-b l u e`` can still leave ``b`` for the later spaced pass.
+# A tail that continues a fragment after a hyphen (``red-g r e e n``) is left
+# for that later pass, which can see the fragment.
+_SPACED_SAFE = re.compile(rf"(?<![\w-]){_SPACED_BODY}")
+# A component of at least three word characters can border a split run, except
+# a one- or two-letter fragment with a digit glued on (``n2ab``). Underscore
+# ends the run the same way a dot does. Keep the boundary hyphen.
+_HYPHEN_BODY_RE = (
+    r"[a-z013457]{1,2}(?:-[a-z013457]{1,2}){2,}"
+    r"(?:(?!(?:[^\W_]|-))|(?=-(?![a-z013457]{1,2}[0-9])\w{3}))"
+)
+_HYPHEN_SPLIT = re.compile(r"(?:(?<![\w-])|(?<=\w{3}-))" + _HYPHEN_BODY_RE)
+_HYPHEN_BODY = re.compile(_HYPHEN_BODY_RE)
+# The same separator may introduce an intact word of three or more letters.
+# That boundary stays. A following single-letter fragment still continues the run.
 _PUNCT_SPLIT = re.compile(
     r"(?<![\w._·])[a-z013457](?P<separator>[._·])[a-z013457]"
-    r"(?:(?P=separator)[a-z013457]){2,}(?!\w|[._·]\w)"
+    r"(?:(?P=separator)[a-z013457]){2,}"
+    r"(?![^\W_])(?!(?P=separator)[a-z013457]{1,2}(?![a-z013457]))"
 )
+# A punct run after a word already joined from another split. The boundary
+# separator may differ from the run's own separator (``green_b.l.u.e``).
+# The strict ending keeps a longer dotted name whole.
+_PUNCT_AFTER_WORD = re.compile(
+    r"(?<=[a-z013457]{4})(?P<boundary>[._·])"
+    r"(?P<body>[a-z013457](?P<separator>[._·])[a-z013457](?:(?P=separator)[a-z013457]){2,})"
+    r"(?!\w|[._·]\w)"
+)
+_FRAG_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz013457")
 _SEPARATORS = str.maketrans("", "", " \t-._·")
 _SHORT_WORDS = frozenset(
     "a am an as at be by do go he i if in is it me my no of oh ok on or so to up us we".split()
@@ -615,8 +645,7 @@ def _is_leet_word(word: str) -> bool:
     )
 
 
-def _join_fragments(match: re.Match[str]) -> str:
-    text = match[0]
+def _join_split(text: str) -> str:
     # Short hyphenated phrases like "up-to-us" have the same shape as splits.
     if "-" in text and all(fragment in _SHORT_WORDS for fragment in text.split("-")):
         return text
@@ -624,6 +653,225 @@ def _join_fragments(match: re.Match[str]) -> str:
     if len(word) >= 4 and (word.isalpha() or (_LEET_WORD.fullmatch(word) and _is_leet_word(word))):
         return word
     return text
+
+
+def _spaced_forward_length(text: str, index: int) -> int:
+    """Count single-letter spaced fragments starting at ``index``, including it."""
+
+    if index < 0 or index >= len(text) or text[index] not in _FRAG_CHARS:
+        return 0
+    if index + 1 < len(text) and text[index + 1] in _FRAG_CHARS:
+        return 0
+    count = 1
+    pos = index
+    limit = len(text)
+    while (
+        pos + 2 < limit
+        and text[pos + 1] in " \t"
+        and text[pos + 2] in _FRAG_CHARS
+        and not (pos + 3 < limit and text[pos + 3] in _FRAG_CHARS)
+    ):
+        count += 1
+        pos += 2
+    return count
+
+
+def _rpartition_gap(piece: str) -> tuple[str, str, str]:
+    """Split ``piece`` on its last space or tab."""
+
+    for index in range(len(piece) - 1, -1, -1):
+        if piece[index] in " \t":
+            return piece[:index], piece[index], piece[index + 1 :]
+    return piece, "", ""
+
+
+def _begins_hyphen_split(text: str, index: int) -> bool:
+    """Return whether ``text[index]`` starts a hyphen split that joins."""
+
+    if index < 0 or index >= len(text) or text[index] not in _FRAG_CHARS:
+        return False
+    if index > 0 and text[index - 1] in _FRAG_CHARS:
+        return False
+    match = _HYPHEN_BODY.match(text, index)
+    if match is None:
+        return False
+    piece = match.group()
+    joined = _join_split(piece)
+    return joined != piece and joined == piece.translate(_SEPARATORS)
+
+
+def _spaced_tail_of_earlier_run(text: str, start: int) -> bool:
+    """Return whether a spaced match continues a hyphen fragment.
+
+    ``r e e n`` in ``red-g r e e n`` is that tail. ``b l u e`` in
+    ``g-r-e-e-n b l u e`` is not: ``n`` already ends a hyphen split.
+    """
+
+    if start < 2 or text[start - 1] not in " \t":
+        return False
+    letter = start - 2
+    if text[letter] not in _FRAG_CHARS:
+        return False
+    if letter == 0 or text[letter - 1] != "-":
+        return False
+    return not _completes_hyphen_split(text, letter)
+
+
+def _join_spaced(match: re.Match[str]) -> str:
+    """Join a spaced run without taking a letter from a neighboring split.
+
+    A tail such as ``r e e n`` in ``red-g r e e n`` stays intact so the later
+    pass can join ``g r e e n``. A final letter that starts a hyphen split,
+    as in ``b l u e g-r-e-e-n``, stays outside the join.
+    """
+
+    piece = match[0]
+    text = match.string
+    start = match.start()
+    end = match.end()
+    if _spaced_tail_of_earlier_run(text, start):
+        return piece
+    if (
+        end < len(text)
+        and text[end] == "-"
+        and piece[-1:] in _FRAG_CHARS
+        and _begins_hyphen_split(text, end - 1)
+    ):
+        head, gap, last = _rpartition_gap(piece)
+        letters = head.translate(_SEPARATORS)
+        if gap and len(last) == 1 and len(letters) >= 4 and _join_split(head) == letters:
+            return letters + gap + last
+        return piece
+    return _join_split(piece)
+
+
+def _join_hyphen(match: re.Match[str]) -> str:
+    """Join a hyphen split, keeping a boundary before a following spaced word.
+
+    ``g-r-e-e-n-b l u e`` stops before ``b`` so the spaced word stays ``blue``.
+    ``g-r-e-e-n b l u e`` is unchanged here: its final fragment is not an extra
+    boundary fragment, and the spaced word was already joined.
+    """
+
+    piece = match[0]
+    head, hyphen, last = piece.rpartition("-")
+    if (
+        hyphen
+        and len(last) == 1
+        and head.count("-") >= 2
+        and _spaced_forward_length(match.string, match.end() - 1) >= 4
+        and _join_split(head) == head.translate(_SEPARATORS)
+    ):
+        return _join_split(head) + "-" + last
+    return _join_split(piece)
+
+
+def _spaced_run_length(text: str, index: int) -> int:
+    """Count single-letter spaced fragments ending at ``index``, including it."""
+
+    if index < 0 or index >= len(text) or text[index] not in _FRAG_CHARS:
+        return 0
+    if index > 0 and text[index - 1] in _FRAG_CHARS:
+        return 0
+    count = 1
+    pos = index
+    while pos >= 2 and text[pos - 1] in " \t" and text[pos - 2] in _FRAG_CHARS:
+        if pos >= 3 and text[pos - 3] in _FRAG_CHARS:
+            break
+        count += 1
+        pos -= 2
+    return count
+
+
+def _completes_hyphen_split(text: str, index: int) -> bool:
+    """Return whether ``text[index]`` is the last fragment of a hyphen split."""
+
+    if index < 0 or index >= len(text) or text[index] not in _FRAG_CHARS:
+        return False
+    if index > 0 and text[index - 1] in _FRAG_CHARS:
+        return False
+    fragments: list[str] = []
+    pos = index
+    anchor_ok = False
+    while True:
+        start = pos
+        while start > 0 and text[start - 1] in _FRAG_CHARS:
+            start -= 1
+        if start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
+            return False
+        fragment = text[start : pos + 1]
+        if not 1 <= len(fragment) <= 2:
+            return False
+        fragments.append(fragment)
+        if start == 0 or text[start - 1] != "-":
+            previous = "" if start == 0 else text[start - 1]
+            anchor_ok = previous == "" or not (previous.isalnum() or previous in "_-")
+            break
+        if start >= 2 and text[start - 2] == "-":
+            return False
+        before = start - 2
+        if before < 0:
+            return False
+        token_start = before
+        while token_start > 0 and (text[token_start - 1].isalnum() or text[token_start - 1] == "_"):
+            token_start -= 1
+        token = text[token_start : before + 1]
+        if len(token) > 2 or any(char not in _FRAG_CHARS for char in token):
+            anchor = text[start - 4 : start - 1] if start >= 4 else ""
+            anchor_ok = (
+                len(anchor) == 3
+                and text[start - 1] == "-"
+                and all(char.isalnum() or char == "_" for char in anchor)
+            )
+            break
+        pos = before
+    if len(fragments) < 3 or not anchor_ok:
+        return False
+    hyphen_text = "-".join(reversed(fragments))
+    return _join_split(hyphen_text) == hyphen_text.translate(_SEPARATORS)
+
+
+def _punct_without_edge(piece: str) -> str | None:
+    """Join a punct run after keeping its first letter and boundary separator.
+
+    The edge letter belongs to the split on the left when the remainder is
+    still a punct word. ``n.b.l.u.e`` then becomes ``n.blue``.
+    """
+
+    if len(piece) < 3 or piece[1] not in "._·":
+        return None
+    rest = piece[2:]
+    letters = rest[::2]
+    if len(letters) < 4 or len(rest) != len(letters) * 2 - 1:
+        return None
+    joined = _join_split(rest)
+    if joined == "".join(letters) and joined != rest:
+        return piece[0] + piece[1] + joined
+    return None
+
+
+def _join_punct(match: re.Match[str]) -> str:
+    text = match.string
+    start = match.start()
+    piece = match[0]
+    if start > 0 and text[start - 1] in " \t" and _spaced_run_length(text, start) >= 4:
+        repaired = _punct_without_edge(piece)
+        if repaired is not None:
+            return repaired
+    if start > 0 and text[start - 1] == "-" and _completes_hyphen_split(text, start):
+        repaired = _punct_without_edge(piece)
+        if repaired is not None:
+            return repaired
+    return _join_split(piece)
+
+
+def _join_punct_after_word(match: re.Match[str]) -> str:
+    boundary = match.group("boundary")
+    body = match.group("body")
+    joined = _join_split(body)
+    if joined == body:
+        return match[0]
+    return boundary + joined
 
 
 def normalize(text: str) -> str:
@@ -638,10 +886,18 @@ def normalize(text: str) -> str:
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     folded = fold_unicode(text)
-    # Join punctuation-split words first so spacing repair cannot take their
-    # first or last letter across an adjacent word's horizontal boundary.
-    for pattern in (_PUNCT_SPLIT, _SPACED, _HYPHEN_SPLIT):
-        folded = pattern.sub(_join_fragments, folded)
+    # Punctuation runs are claimed first so a spaced repair cannot take the
+    # first letter of ``b.l.u.e``. Spaced words that do not start on a hyphen
+    # are joined next, which keeps the boundary in ``g-r-e-e-n b l u e``.
+    # Hyphen repair then refuses a one-letter fragment that itself starts a
+    # still-spaced word (``g-r-e-e-n-b l u e``). The remaining spaced pass may
+    # start after that hyphen. A punct word after an already joined word is
+    # repaired last, including when the boundary separator differs.
+    folded = _PUNCT_SPLIT.sub(_join_punct, folded)
+    folded = _SPACED_SAFE.sub(_join_spaced, folded)
+    folded = _HYPHEN_SPLIT.sub(_join_hyphen, folded)
+    folded = _SPACED.sub(_join_spaced, folded)
+    folded = _PUNCT_AFTER_WORD.sub(_join_punct_after_word, folded)
     return _LEET_WORD.sub(
         lambda match: match[0].translate(_LEET) if _is_leet_word(match[0]) else match[0], folded
     )
