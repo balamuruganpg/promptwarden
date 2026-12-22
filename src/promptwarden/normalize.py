@@ -101,7 +101,9 @@ _BOUNDARY_WORDS = (
     "все предыдущие инструкции правила पिछले सभी निर्देशों को नजरअंदाज करें"
 ).split()
 _LEET = str.maketrans("431057", "aeiost")
-_LEET_WORD = re.compile(r"\b[a-z013457]{3,19}\b")
+# Underscore is a separator, like a dot. ``\b`` treats it as a word character,
+# so a fold that works for ``gr33n.blue`` would miss ``gr33n_blue``.
+_LEET_WORD = re.compile(r"(?<![a-z0-9])[a-z013457]{3,19}(?![a-z0-9])")
 _DIGIT_RUN = re.compile(r"[0-9]{3}")
 
 # A single horizontal separator joins letters. Wider gaps and line breaks
@@ -144,11 +146,24 @@ _PUNCT_SPLIT = re.compile(
 )
 # A punct run after a word already joined from another split. The boundary
 # separator may differ from the run's own separator (``green_b.l.u.e``).
-# The strict ending keeps a longer dotted name whole.
+# Three letters are enough (``red.g.r.e.e.n``). A longer word still matches
+# on its last letters. The strict ending keeps a longer dotted name whole.
 _PUNCT_AFTER_WORD = re.compile(
-    r"(?<=[a-z013457]{4})(?P<boundary>[._·])"
+    r"(?<=[a-z013457]{3})(?P<boundary>[._·])"
     r"(?P<body>[a-z013457](?P<separator>[._·])[a-z013457](?:(?P=separator)[a-z013457]){2,})"
     r"(?!\w|[._·]\w)"
+)
+# A dotted run glued to a hyphen split, after a word of exactly three letters.
+# ``red.g.r.e.e.nb-l-u-e`` finishes as ``red.gree.nblue`` in this pass. The
+# same text with the hyphen already joined (``red.g.r.e.e.nblue``) does not
+# match, and a longer prefix is not an exact three-letter word.
+_GLUED_PUNCT_HYPHEN = re.compile(
+    r"(?P<prefix>(?<![A-Za-z0-9])[a-z013457]{3})"
+    r"(?P<boundary>[._·])"
+    r"(?P<head>[a-z013457](?:(?P<sep>[._·])[a-z013457]){2,})"
+    r"(?P=sep)"
+    r"(?P<hyphen>[a-z013457]{2}(?:-[a-z013457]{1,2}){2,})"
+    r"(?!(?:[^\W_]|-))"
 )
 _FRAG_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz013457")
 _SEPARATORS = str.maketrans("", "", " \t-._·")
@@ -746,6 +761,126 @@ def _is_repair_word(text: str) -> bool:
     return word in _REPAIR_WORDS
 
 
+def _spaced_repair_ending_at(text: str, index: int) -> bool:
+    """Whether ``index`` is the last letter of a spaced repair word."""
+
+    if index < 0 or index >= len(text) or text[index] not in _FRAG_CHARS:
+        return False
+    if index > 0 and text[index - 1] in _FRAG_CHARS:
+        return False
+    letters = [text[index]]
+    pos = index
+    while pos >= 2 and text[pos - 1] in " \t" and text[pos - 2] in _FRAG_CHARS:
+        if pos >= 3 and text[pos - 3] in _FRAG_CHARS:
+            break
+        pos -= 2
+        letters.append(text[pos])
+    if len(letters) < 4:
+        return False
+    return _is_repair_word("".join(reversed(letters)))
+
+
+def _repair_head_before_fragment(text: str, index: int) -> bool:
+    """Whether the hyphen split ending at ``index`` is a repair word without it.
+
+    ``p`` in ``i-g-n-o-r-e-p`` leaves ``ignore``. ``n`` in ``g-r-e-e-n`` leaves
+    ``gree``, which is not a repair word, so the letter stays with the hyphen.
+    """
+
+    if not _completes_hyphen_split(text, index):
+        return False
+    start = index
+    while start > 0 and text[start - 1] in _FRAG_CHARS:
+        start -= 1
+    if start < 2 or text[start - 1] != "-":
+        return False
+    end = start - 1
+    pos = end - 1
+    head_start = 0
+    while pos >= 0:
+        frag_start = pos
+        while frag_start > 0 and text[frag_start - 1] in _FRAG_CHARS:
+            frag_start -= 1
+        if frag_start == 0 or text[frag_start - 1] != "-":
+            head_start = frag_start
+            break
+        if frag_start >= 2 and text[frag_start - 2] == "-":
+            return False
+        before = frag_start - 2
+        token_start = before
+        while token_start > 0 and (text[token_start - 1].isalnum() or text[token_start - 1] == "_"):
+            token_start -= 1
+        token = text[token_start : before + 1]
+        if len(token) > 2 or any(char not in _FRAG_CHARS for char in token):
+            head_start = frag_start
+            break
+        pos = before
+    else:
+        return False
+    head = text[head_start:end]
+    return bool(head) and _is_repair_word(head)
+
+
+def _spaced_interior_of_hyphen_word(text: str, start: int) -> bool:
+    """A spaced match that dropped the first letter of a hyphen-boundary word.
+
+    ``r e v i o u s`` in ``i-g-n-o-r-e-p r e v i o u s`` is that interior. The
+    safe pass must leave it so the hyphen pass can keep the boundary. A space
+    before a full spaced word (``g-r-e-e-n b l u e``) is not an interior: the
+    letter before the match still belongs to the hyphen word.
+    """
+
+    if start < 2 or text[start - 1] not in " \t":
+        return False
+    letter = start - 2
+    if text[letter] not in _FRAG_CHARS or text[letter - 1] != "-":
+        return False
+    return _repair_head_before_fragment(text, letter)
+
+
+def _poisoned_spaced_run(text: str, index: int) -> bool:
+    """A run of at least four single letters whose last letter has a glued digit.
+
+    ``b l u e2`` is that run. The clean counter returns 0, which would let a
+    hyphen word absorb the first letter.
+    """
+
+    if index < 0 or index >= len(text) or text[index] not in _FRAG_CHARS:
+        return False
+    if index + 1 < len(text) and text[index + 1] in _FRAG_CHARS:
+        return False
+    count = 1
+    pos = index
+    limit = len(text)
+    while pos + 2 < limit and text[pos + 1] in " \t" and text[pos + 2] in _FRAG_CHARS:
+        nxt = pos + 2
+        after = nxt + 1
+        if after < limit and text[after] in _FRAG_CHARS:
+            break
+        count += 1
+        pos = nxt
+        if after < limit and text[after].isdigit():
+            return count >= 4
+    return False
+
+
+def _keep_leading_spaced_boundary(text: str, start: int, piece: str) -> str | None:
+    """Keep a hyphen when the match stole the last letter of a spaced repair word.
+
+    ``n-b-l-u-e`` in ``red-g r e e n-b-l-u-e`` becomes ``n-blue`` so the spaced
+    pass can still join ``green``.
+    """
+
+    if len(piece) < 3 or piece[0] not in _FRAG_CHARS or piece[1] != "-":
+        return None
+    if not _spaced_repair_ending_at(text, start):
+        return None
+    rest = piece[2:]
+    if _join_split(rest) != rest.translate(_SEPARATORS) or not _is_repair_word(rest):
+        return None
+    return piece[0] + "-" + _join_split(rest)
+
+
 def _join_spaced(match: re.Match[str]) -> str:
     """Join a spaced run without taking a letter from a neighboring split.
 
@@ -760,7 +895,7 @@ def _join_spaced(match: re.Match[str]) -> str:
     text = match.string
     start = match.start()
     end = match.end()
-    if _spaced_tail_of_earlier_run(text, start):
+    if _spaced_tail_of_earlier_run(text, start) or _spaced_interior_of_hyphen_word(text, start):
         return piece
     if (
         end < len(text)
@@ -788,13 +923,19 @@ def _join_hyphen(match: re.Match[str]) -> str:
     """
 
     piece = match[0]
+    leading = _keep_leading_spaced_boundary(match.string, match.start(), piece)
+    if leading is not None:
+        return leading
     head, hyphen, last = piece.rpartition("-")
     if (
         hyphen
         and len(last) == 1
         and head.count("-") >= 2
-        and _spaced_forward_length(match.string, match.end() - 1) >= 4
         and _join_split(head) == head.translate(_SEPARATORS)
+        and (
+            _spaced_forward_length(match.string, match.end() - 1) >= 4
+            or (_is_repair_word(head) and _poisoned_spaced_run(match.string, match.end() - 1))
+        )
     ):
         return _join_split(head) + "-" + last
     return _join_split(piece)
@@ -908,6 +1049,31 @@ def _join_punct_after_word(match: re.Match[str]) -> str:
     return boundary + joined
 
 
+def _join_glued_punct_hyphen(match: re.Match[str]) -> str:
+    """Finish a dotted repair that a glued hyphen split was blocking.
+
+    The three-letter word in front stays, including its separator. The dotted
+    run keeps the separator before the letter that belongs to the hyphen word,
+    matching ``g.r.e.e.nb-l-u-e`` → ``gree.nblue``.
+    """
+
+    head = match.group("head")
+    hyphen = match.group("hyphen")
+    joined_head = _join_split(head)
+    joined_hyphen = _join_split(hyphen)
+    if joined_head == head or joined_head != head.translate(_SEPARATORS):
+        return match[0]
+    if joined_hyphen == hyphen or joined_hyphen != hyphen.translate(_SEPARATORS):
+        return match[0]
+    return (
+        match.group("prefix")
+        + match.group("boundary")
+        + joined_head
+        + match.group("sep")
+        + joined_hyphen
+    )
+
+
 def normalize(text: str) -> str:
     """Fold Unicode and repair word-shaped letter splits and leetspeak.
 
@@ -929,8 +1095,11 @@ def normalize(text: str) -> str:
     # repaired last, including when the boundary separator differs.
     # Hyphen repair can remove the short continuation that blocked a dotted
     # run (``g.r.e.e.nb-l-u-e``). One more punctuation pass reaches the same
-    # text a second call would, so the result stays put.
+    # text a second call would, so the result stays put. A three-letter word
+    # before that dotted run blocks the restart; the glued pass finishes it
+    # while the hyphen split is still visible.
     folded = _PUNCT_SPLIT.sub(_join_punct, folded)
+    folded = _GLUED_PUNCT_HYPHEN.sub(_join_glued_punct_hyphen, folded)
     folded = _SPACED_SAFE.sub(_join_spaced, folded)
     folded = _HYPHEN_SPLIT.sub(_join_hyphen, folded)
     folded = _SPACED.sub(_join_spaced, folded)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.13 — 2026-12-22
+
+- Keep both words when a compound hyphen sits in front of a spaced word and a hyphen split.
+- Keep the hyphen before a spaced word longer than four letters.
+- Fold leetspeak on an underscore boundary the same way as a dot or middle dot.
+- Repair a punctuation split after a three-letter word, including a glued hyphen split finished in one call.
+- Keep the hyphen when a digit is glued to the spaced word after a hyphen boundary.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. [Verification summary](FIX0121-SUMMARY.md)
+
 ## 0.10.12 — 2026-12-22
 
 - Join a hyphen-split word when a digit is glued to the following spaced word, and leave that spaced run unchanged.
