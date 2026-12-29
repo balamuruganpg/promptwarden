@@ -62,7 +62,14 @@ _LEET_PUNCT = re.compile(
 _LEET_COMMA = re.compile(r"(?<![\w._·,])[a-z013457](?:,[a-z013457]){2,}(?!\w|[._·,]\w)")
 _LEET_SPACE = re.compile(r"(?<![\w-])[a-z013457](?:[ \t][a-z013457]){3,}(?![\w-])")
 _DOUBLE_SPACE = re.compile(r"(?<![\w-])[a-z013457](?: {2}[a-z013457]){2,}(?![\w-])")
-_UNICODE_HYPHENS = str.maketrans("‐‑﹣－", "----")
+# Hyphens and the dashes that stand in for them: U+2010-U+2015, minus, small
+# em dash, small and fullwidth hyphen-minus, vertical dashes, two- and
+# three-em dashes, the modifier minus, and the hyphen bullet.
+DASH_LOOKALIKES = (
+    "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58"
+    "\ufe63\uff0d\ufe31\ufe32\u2e3a\u2e3b\u02d7\u2043"
+)
+_UNICODE_HYPHENS = str.maketrans(DASH_LOOKALIKES, "-" * len(DASH_LOOKALIKES))
 
 # Words from the multilingual override patterns. Spacing fuses adjacent long
 # words; the segmenter puts the boundaries back. Folded at import so the list

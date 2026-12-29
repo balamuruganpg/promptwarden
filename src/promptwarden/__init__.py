@@ -3,4 +3,4 @@
 from promptwarden.warden import ScanResult, Warden
 
 __all__ = ["ScanResult", "Warden"]
-__version__ = "0.10.13"
+__version__ = "0.10.15"

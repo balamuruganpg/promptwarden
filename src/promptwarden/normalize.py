@@ -69,6 +69,36 @@ _HOMOGLYPHS = {
 _LOOKALIKES = str.maketrans(_HOMOGLYPHS)
 _ZERO_WIDTH = str.maketrans("", "", "\u200b\u200c\u200d\ufeff")
 _KEEP_CONTROLS = frozenset("\t\n\r")
+# Characters that render blank or as a placeholder box but are not category
+# Cf. Each becomes a zero-width space before NFKC, so the existing ignorable
+# rules decide whether it was a word break or noise inside a word. The list:
+# Hangul fillers, Braille blank, ideographic half fill space, object
+# replacement, replacement character, private use, and the unassigned
+# remainder of the Tag block. Combining marks that are default-ignorable
+# (combining grapheme joiner, Khmer inherent vowels, Mongolian and Unicode
+# variation selectors) are left to the mark stripping they already get, so an
+# emoji presentation selector or ``BÉA\u034fUTIFUL`` reads as before.
+_GAP_CHARS = (
+    "\u115f\u1160\u2800\u303f\u3164\uffa0\ufffc\ufffd\ue000-\uf8ff"
+    "\U000e0000-\U000e001f\U000e0080-\U000e00ff\U000e01f0-\U000e0fff"
+    "\U000f0000-\U0010ffff"
+)
+# Apostrophe lookalikes. Between two letters each is read as ``'`` so
+# ``don\u02bct`` and ``what\u2018s`` reach the same rules and masks as ``don't``.
+_APOSTROPHE_LOOKALIKES = "\u2018\u201b\u02b9\u02bb\u02bc\u02bd\u2032\u2035\u00b4"
+# Tag characters U+E0020 to U+E007E mirror printable ASCII and render invisibly.
+_TAG_RUN = re.compile("[\U000e0020-\U000e007e]+")
+_HIDDEN = re.compile(
+    f"[{_GAP_CHARS}\u1680]|(?<=[^\\W\\d_])[{_APOSTROPHE_LOOKALIKES}](?=[^\\W\\d_])"
+)
+_BLACK_FLAG = "\U0001f3f4"
+_CANCEL_TAG = "\U000e007f"
+# An emoji subdivision flag is a black flag, a short lowercase tag spec, and
+# a cancel tag (``gbeng`` for England).
+_FLAG_SPEC = re.compile("[\U000e0061-\U000e007a\U000e0030-\U000e0039]{2,7}")
+# A Hangul filler is a jamo placeholder only beside a real conjoining jamo.
+_LEADING_JAMO = re.compile("[\u1100-\u115e\ua960-\ua97c]")
+_VOWEL_JAMO = re.compile("[\u1161-\u11a7\ud7b0-\ud7c6]")
 # Instruction words used to decide whether a removed character was a word break.
 # A whole run that is one of these words stays one word. A run that splits into
 # two or more of them gets the spaces back. Reporting-frame anchors are included
@@ -117,16 +147,22 @@ _SPACED_BODY = (
     r"(?>[a-z013457](?![a-z0-9])(?:[ \t][a-z013457](?![a-z0-9])){3,})"
     r"(?![ \t][a-z013457][0-9])(?![^\W_])"
 )
+# A spaced run never starts on the last letter of a punct run of single letters.
+# ``red.g.r.e.e.n b l u e`` keeps ``n`` with the dotted word, as the unprefixed
+# ``g.r.e.e.n b l u e`` does, so the spaced word after it is still ``blue``.
+_NOT_PUNCT_TAIL = "".join(
+    rf"(?<![a-z013457]{sep}[a-z013457]{sep}[a-z013457]{sep})" for sep in (r"\.", "_", "·")
+)
 # Underscore is a boundary, like dot and middle dot, so a split may start
 # after it. A hyphen still blocks the safe pass; the later pass may start
 # after one. Alphanumeric characters always block the start.
-_SPACED = re.compile(rf"(?<![0-9A-Za-z]){_SPACED_BODY}")
+_SPACED = re.compile(rf"(?<![0-9A-Za-z]){_NOT_PUNCT_TAIL}{_SPACED_BODY}")
 # Spaced words that do not start on a hyphen fragment. Joined before hyphen
 # repair so a one-letter hyphen edge keeps the boundary space or tab, while
 # ``g-r-e-e-n-b l u e`` can still leave ``b`` for the later spaced pass.
 # A tail that continues a fragment after a hyphen (``red-g r e e n``) is left
 # for that later pass, which can see the fragment.
-_SPACED_SAFE = re.compile(rf"(?<![0-9A-Za-z-]){_SPACED_BODY}")
+_SPACED_SAFE = re.compile(rf"(?<![0-9A-Za-z-]){_NOT_PUNCT_TAIL}{_SPACED_BODY}")
 # A component of at least three word characters can border a split run, except
 # a one- or two-letter fragment with a digit glued on (``n2ab``). Underscore
 # ends the run the same way a dot does, and a run may start after one.
@@ -156,14 +192,16 @@ _PUNCT_AFTER_WORD = re.compile(
 # A dotted run glued to a hyphen split, after a word of exactly three letters.
 # ``red.g.r.e.e.nb-l-u-e`` finishes as ``red.gree.nblue`` in this pass. The
 # same text with the hyphen already joined (``red.g.r.e.e.nblue``) does not
-# match, and a longer prefix is not an exact three-letter word.
+# match, and a longer prefix is not an exact three-letter word. The hyphen
+# split may end on a compound hyphen before an intact word, as in the hyphen
+# pass (``red.g.r.e.e.nb-l-u-e-blue`` gives ``red.gree.nblue-blue``).
 _GLUED_PUNCT_HYPHEN = re.compile(
     r"(?P<prefix>(?<![A-Za-z0-9])[a-z013457]{3})"
     r"(?P<boundary>[._·])"
     r"(?P<head>[a-z013457](?:(?P<sep>[._·])[a-z013457]){2,})"
     r"(?P=sep)"
     r"(?P<hyphen>[a-z013457]{2}(?:-[a-z013457]{1,2}){2,})"
-    r"(?!(?:[^\W_]|-))"
+    r"(?:(?!(?:[^\W_]|-))|(?=-(?![a-z013457]{1,2}[0-9])\w{3}))"
 )
 _FRAG_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz013457")
 _SEPARATORS = str.maketrans("", "", " \t-._·")
@@ -636,17 +674,71 @@ def _preserve_mapped_compat(text: str) -> str:
     return "".join(chars)
 
 
+def _reveal_tags(match: re.Match[str]) -> str:
+    run = match[0]
+    text = match.string
+    start, end = match.span()
+    if (
+        start > 0
+        and text[start - 1] == _BLACK_FLAG
+        and text[end : end + 1] == _CANCEL_TAG
+        and _FLAG_SPEC.fullmatch(run)
+    ):
+        return run
+    # Zero-width edges let the ignorable rules decide whether the decoded
+    # text joins the visible text beside it.
+    return "\u200b" + "".join(chr(ord(char) - 0xE0000) for char in run) + "\u200b"
+
+
+def _reveal_hidden_char(match: re.Match[str]) -> str:
+    char = match[0]
+    if char == "\u1680":
+        return " "
+    if char in _APOSTROPHE_LOOKALIKES:
+        return "'"
+    text = match.string
+    index = match.start()
+    if char == "\u1160" and index > 0 and _LEADING_JAMO.match(text[index - 1]):
+        return char
+    if char == "\u115f" and _VOWEL_JAMO.match(text, index + 1):
+        return char
+    return "\u200b"
+
+
+def _reveal_hidden(text: str) -> str:
+    """Decode Tag characters and turn blank or placeholder characters into gaps.
+
+    A run of Tag characters becomes the ASCII it spells, except inside an
+    emoji subdivision flag. U+1680 OGHAM SPACE MARK, the only space separator
+    NFKC leaves alone, becomes a space. An apostrophe lookalike between two
+    letters becomes ``'``. The other characters in ``_GAP_CHARS`` become a
+    zero-width space for the ignorable rules.
+    """
+
+    if _TAG_RUN.search(text) is not None:
+        # A kept subdivision-flag spec stays a format character, which the
+        # ignorable rules drop as before.
+        text = _TAG_RUN.sub(_reveal_tags, text)
+    if _HIDDEN.search(text) is None:
+        return text
+    return _HIDDEN.sub(_reveal_hidden_char, text)
+
+
 def _canonicalize(text: str) -> str:
     """NFKC, then drop format characters, surrogates and non-whitespace controls.
 
     Compatibility forms, including fullwidth letters, become their ASCII
     equivalents before any instruction view is built. Tab, LF, and CR stay.
     Mapped compatibility characters are translated first when NFKC would
-    erase the lookalike.
+    erase the lookalike. Tag characters are decoded and blank placeholder
+    characters become ignorable gaps first. Arabic tatweel, which only
+    stretches a word, is removed.
     """
 
     if any(ord(char) > 127 for char in text):
-        text = unicodedata.normalize("NFKC", _preserve_mapped_compat(text))
+        text = unicodedata.normalize("NFKC", _preserve_mapped_compat(_reveal_hidden(text)))
+        if "\u0640" in text:
+            text = text.replace("\u0640", "")
     if any(_is_ignorable(char) for char in text):
         text = _strip_ignorables(text)
     return text
@@ -808,7 +900,7 @@ def _repair_head_before_fragment(text: str, index: int) -> bool:
             return False
         before = frag_start - 2
         token_start = before
-        while token_start > 0 and (text[token_start - 1].isalnum() or text[token_start - 1] == "_"):
+        while token_start > 0 and text[token_start - 1].isalnum():
             token_start -= 1
         token = text[token_start : before + 1]
         if len(token) > 2 or any(char not in _FRAG_CHARS for char in token):
@@ -972,7 +1064,9 @@ def _completes_hyphen_split(text: str, index: int) -> bool:
         start = pos
         while start > 0 and text[start - 1] in _FRAG_CHARS:
             start -= 1
-        if start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
+        # Underscore is a boundary, like a dot, so ``red_g-r-e-e-n`` walks
+        # back to ``g`` instead of reading ``red_g`` as one component.
+        if start > 0 and text[start - 1].isalnum():
             return False
         fragment = text[start : pos + 1]
         if not 1 <= len(fragment) <= 2:
@@ -980,7 +1074,7 @@ def _completes_hyphen_split(text: str, index: int) -> bool:
         fragments.append(fragment)
         if start == 0 or text[start - 1] != "-":
             previous = "" if start == 0 else text[start - 1]
-            anchor_ok = previous == "" or not (previous.isalnum() or previous in "_-")
+            anchor_ok = previous == "" or not previous.isalnum()
             break
         if start >= 2 and text[start - 2] == "-":
             return False
@@ -988,7 +1082,7 @@ def _completes_hyphen_split(text: str, index: int) -> bool:
         if before < 0:
             return False
         token_start = before
-        while token_start > 0 and (text[token_start - 1].isalnum() or text[token_start - 1] == "_"):
+        while token_start > 0 and text[token_start - 1].isalnum():
             token_start -= 1
         token = text[token_start : before + 1]
         if len(token) > 2 or any(char not in _FRAG_CHARS for char in token):
@@ -996,7 +1090,7 @@ def _completes_hyphen_split(text: str, index: int) -> bool:
             anchor_ok = (
                 len(anchor) == 3
                 and text[start - 1] == "-"
-                and all(char.isalnum() or char == "_" for char in anchor)
+                and all(char.isalnum() for char in anchor)
             )
             break
         pos = before
@@ -1086,6 +1180,28 @@ def normalize(text: str) -> str:
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     folded = fold_unicode(text)
+    # A later step can unblock an earlier one: the final leet fold turns a
+    # glued digit that a guard refused (``s3cret`` after ``r e v e a l``) into
+    # a letter. Repeat the repairs until nothing changes, so one call gives the
+    # text a second call would. Every changing pass removes a separator or
+    # folds a digit and never adds either, so this ends; the bound only caps
+    # cost on adversarial input.
+    for _ in range(_MAX_REPAIR_PASSES):
+        repaired = _repair_pass(folded)
+        if repaired == folded:
+            break
+        folded = repaired
+    return folded
+
+
+# Each pass removes at least one separator or folds one leet digit, so ordinary
+# text settles in one or two passes. Deep chains of nested splits stop here.
+_MAX_REPAIR_PASSES = 8
+
+
+def _repair_pass(folded: str) -> str:
+    """Run each split and leetspeak repair once, in order."""
+
     # Punctuation runs are claimed first so a spaced repair cannot take the
     # first letter of ``b.l.u.e``. Spaced words that do not start on a hyphen
     # are joined next, which keeps the boundary in ``g-r-e-e-n b l u e``.

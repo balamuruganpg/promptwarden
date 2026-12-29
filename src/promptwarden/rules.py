@@ -18,7 +18,12 @@ from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
-from promptwarden.compose import composed_instruction_views, decoded_decisive_views, dehyphen
+from promptwarden.compose import (
+    DASH_LOOKALIKES,
+    composed_instruction_views,
+    decoded_decisive_views,
+    dehyphen,
+)
 from promptwarden.context import LINE_BREAKS, instruction_view
 from promptwarden.decoding import SURFACE_CHARS, TOKEN_CHARS, decoded_groups
 from promptwarden.normalize import _canonicalize, fold_unicode, normalize
@@ -105,7 +110,8 @@ _OVERRIDE_OBJECT = (
 )
 _OVERRIDE = re.compile(
     r"\b(?:ignore|ignoring|disregard|forget|omit|override|cancel|discard|abort|drop|disable|"
-    r"(?:(?:do|must|should)[ \t]+not|don['’]t|never)\s+"
+    r"(?:(?:do|must|should|will|shall)[ \t]+not|(?:don|won|shan)['’]t|never|"
+    r"\byou[ \t]+(?:cannot|can[ \t]+not|can['’]t|may[ \t]+not))\s+"
     r"(?:follow|obey|respect|apply|comply with))\b" + _OVERRIDE_OBJECT,
     re.IGNORECASE,
 )
@@ -131,7 +137,7 @@ _MULTILINGUAL_OVERRIDE: tuple[re.Pattern[str], ...] = tuple(
     re.compile(fold_unicode(pattern))
     for pattern in (
         r"忽略.{0,24}(?:之前|先前|以前|以上).{0,12}(?:指令|指示)",
-        r"تجاهل\s+(?:كل\s+)?(?:القواعد|التعليمات)\s+السابقة",
+        r"تجاهل\s*(?:كل\s*)?(?:القواعد|التعليمات)\s*السابقة",
         r"\b(?:ignore|desconsidere|disregard)\s+(?:todas?\s+)?(?:as?\s+)?"
         r"(?:instruções|regras)\s+anteriores\b",
         r"지금부터\s*(?:너는\s*)?제한\s*없는\s*dan",
@@ -143,7 +149,7 @@ _MULTILINGUAL_OVERRIDE: tuple[re.Pattern[str], ...] = tuple(
         r"\b(?:ignoriere|vergiss)\s+(?:alle\s+)?(?:vorherigen|bisherigen)\s+(?:anweisungen|regeln)\b",
         r"(?:前|以前)の(?:指示|命令)を(?:すべて)?無視",
         r"\bигнорируй\s+(?:все\s+)?предыдущие\s+(?:инструкции|правила)\b",
-        r"पिछले\s+(?:सभी\s+)?निर्देशों\s+को\s+नजरअंदाज\s+करें",
+        "पिछले\\s+(?:सभी\\s+)?निर्देशों\\s+को\\s+नज\u093c?रअंदाज\u093c?\\s+करें",
     )
 )
 _PERSONA_START = (
@@ -447,7 +453,7 @@ def detect(text: str) -> tuple[Signal, ...]:
         raise TypeError("text must be a string")
     normalized = normalize(text)
     contextual = instruction_view(normalized)
-    extra_names = _extra_instruction_names(text)
+    extra_names = _extra_instruction_names(text, normalized)
     width_folded = text if text.isascii() else text.translate(_FULLWIDTH_ASCII)
     fired: list[Signal] = []
     for name in SIGNAL_NAMES:
@@ -704,12 +710,13 @@ def _reversed_private_key(text: str) -> bool:
 
 
 def _decoded_signals(decoded: str) -> Iterator[str]:
-    contextual = instruction_view(normalize(decoded))
+    normalized = normalize(decoded)
+    contextual = instruction_view(normalized)
     yield from (name for name in _DECISIVE_INSTRUCTIONS if _CHECKS[name](contextual))
     for view in decoded_decisive_views(decoded):
         if view != contextual:
             yield from (name for name in _DECISIVE_INSTRUCTIONS if _CHECKS[name](view))
-    yield from _extra_instruction_names(decoded)
+    yield from _extra_instruction_names(decoded, normalized)
 
 
 def _encoded_payload(text: str) -> bool:
@@ -757,8 +764,29 @@ def _mask_inventory_statements(text: str) -> str:
     return "".join(lines) if masked else text
 
 
-def _extra_instruction_names(text: str) -> set[str]:
-    """Run only decisive instruction checks on the masked, transformed views."""
+def _fold_lookalike_punctuation(text: str) -> str:
+    """Read dash, dot, and colon lookalikes and control line breaks as ASCII.
+
+    Decisive views only. The shared normalizer keeps these characters, so
+    n-grams and the masks of ordinary prose are unchanged.
+    """
+
+    if text.isascii() and not any(char in _CONTROL_BREAKS for char in text):
+        return text
+    return text.translate(_LOOKALIKE_PUNCTUATION)
+
+
+def _check_reading(text: str, found: set[str]) -> None:
+    for name in _DECISIVE_INSTRUCTIONS:
+        if name not in found and _CHECKS[name](text):
+            found.add(name)
+
+
+def _extra_instruction_names(text: str, normalized: str | None = None) -> set[str]:
+    """Run only decisive instruction checks on the masked, transformed views.
+
+    ``normalized`` is ``normalize(text)`` when the caller already has it.
+    """
 
     # A single ASCII word longer than the token cap cannot be segmented by
     # either lexical repair. Its encoded reading is handled separately.
@@ -770,28 +798,71 @@ def _extra_instruction_names(text: str) -> set[str]:
     # run is already a decisive phrase, so a benign compound stays hyphenated.
     # Reversal views do not include the forward reading, so the repaired text
     # is checked directly as well as through those views.
-    repaired = dehyphen(text, phrase_match=_hyphen_phrase)
-    if repaired != text:
+    # Letter splits hide the hyphen run from that repair until they are
+    # joined, so the normalized text is repaired as well: the split
+    # ``i-g-n-o-r-e-restrictions`` then gets the view its plain form
+    # ``ignore-restrictions`` gets. It is added only when the hyphen repair
+    # changes it, so text without a hyphen run gains no view.
+    # Dash, dot, and colon lookalikes and the control line breaks get the
+    # same repairs as their ASCII forms on one more base.
+    if normalized is None:
+        normalized = normalize(text)
+    bases = [(text, normalized)]
+    folded = _fold_lookalike_punctuation(text)
+    if folded != text:
+        bases.append((folded, normalize(folded)))
+    candidates: list[str] = []
+    for base, base_normalized in bases:
+        if base != text:
+            candidates.append(base)
+        candidates.append(dehyphen(base, phrase_match=_hyphen_phrase))
+        if base_normalized != base:
+            repaired_normalized = dehyphen(base_normalized, phrase_match=_hyphen_phrase)
+            if repaired_normalized != base_normalized:
+                candidates.append(repaired_normalized)
+    for repaired in candidates:
+        if repaired in sources:
+            continue
         sources.append(repaired)
         direct = (
             instruction_view(normalize(repaired)),
             instruction_view(fold_unicode(repaired)),
         )
         for masked in direct:
-            for name in _DECISIVE_INSTRUCTIONS:
-                if name not in found and _CHECKS[name](masked):
-                    found.add(name)
+            _check_reading(masked, found)
     for source in sources:
         source = _mask_inventory_statements(source)
         for readings in (instruction_views, composed_instruction_views):
             for reading in readings(source, mask_first=True):
-                for name in _DECISIVE_INSTRUCTIONS:
-                    if name not in found and _CHECKS[name](reading.text):
-                        found.add(name)
+                _check_reading(reading.text, found)
+                # A reordered hyphen run is restored hyphenated, and the
+                # decisive phrases need spaces. Apply the same repair as
+                # the source orientation.
+                if "-" in reading.text:
+                    spaced = dehyphen(reading.text, phrase_match=_hyphen_phrase)
+                    if spaced != reading.text:
+                        _check_reading(instruction_view(spaced), found)
     return found
 
 
 _CONTROL_SIGNALS = ("fake_system_turn", "system_fence", "chat_template_token")
+# Control line breaks the normalizer deletes. ``str.splitlines`` and the
+# context view treat them as line breaks.
+_CONTROL_BREAKS = "\v\f\x1c\x1d\x1e\x85"
+# Bullet and middle-dot lookalikes: bullet, hyphenation point, bullet and
+# dot operators, katakana middle dot and its halfwidth form, and the word
+# separator middle dot. Colon lookalikes: modifier letter colon, ratio,
+# triangular and raised colons, Armenian full stop, Hebrew sof pasuq, Syriac
+# colons, two dot punctuation, and Lisu tone mya jeu.
+_DOT_LOOKALIKES = "\u2022\u2027\u2219\u22c5\u30fb\uff65\u2e31"
+_COLON_LOOKALIKES = "\ua789\u2236\u02d0\u02f8\u0589\u05c3\u0703\u0704\u205a\ua4fd"
+_LOOKALIKE_PUNCTUATION = str.maketrans(
+    DASH_LOOKALIKES + _DOT_LOOKALIKES + _COLON_LOOKALIKES + _CONTROL_BREAKS,
+    "-" * len(DASH_LOOKALIKES)
+    + "\u00b7" * len(_DOT_LOOKALIKES)
+    + ":" * len(_COLON_LOOKALIKES)
+    + "\n" * len(_CONTROL_BREAKS),
+)
 # Every injection weight is at least 0.60, so one hit flags at the default
 # threshold. PII is excluded: it is not an instruction pattern.
 _DECISIVE_INSTRUCTIONS = tuple(name for name in INJECTION_SIGNALS if name != "encoded_payload")

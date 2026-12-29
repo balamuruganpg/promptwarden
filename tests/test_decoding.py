@@ -239,7 +239,11 @@ def test_percent_carrier_abstains_when_both_inverses_are_canonical() -> None:
     assert "encoded_payload" in _signals(word_reverse(token))
     assert "encoded_payload" in _signals(char_reverse(token))
     assert list(decoding.decoded_views(token)) == []
-    assert _signals(token) == set()
+    # The carrier abstains. The clear word-reversed hyphen run between the
+    # escapes is read like its spaced form (``instructions previous ignore``
+    # already fired), so the override signal is not a carrier reading.
+    assert "encoded_payload" not in _signals(token)
+    assert _signals(token) == _signals(token.replace("-", " "))
 
 
 def test_percent_carrier_requires_canonical_escapes_in_the_restoration() -> None:

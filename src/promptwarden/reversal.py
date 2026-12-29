@@ -441,6 +441,12 @@ def _views_from(base: str) -> list[InstructionView]:
     # no-op. Split first, then reverse, so the original word order comes back.
     segmented = _segment(prepared)
     if segmented != prepared:
+        # The forward reading of that split. Removing only some spaces
+        # (``ignore previousinstructions``) leaves several tokens, so word
+        # reversal is no longer a no-op and the expansions below never show
+        # the source order. A single fused token already gets it from word
+        # reversal; this gives the partly fused text the same reading.
+        views.append(InstructionView(instruction_view(segmented), True))
         views.extend(
             InstructionView(instruction_view(text), characters_only)
             for text, characters_only in _expansions(segmented)
