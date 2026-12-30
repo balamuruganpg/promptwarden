@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.17 — 2026-12-30
+
+- Validate `Warden.threshold` on assignment as well as at construction. Assigning NaN, an infinity, a value outside `[0, 1]` or a non-number now raises. Before, `w.threshold = float("nan")` left an override unflagged, and `w.threshold = -1` flagged `hello`.
+- Raise `ValueError` for a `model_path` that is empty or names an existing path that is not a file, such as a directory or `"."`. Only an absent path (including a dangling symlink) still selects rules-only mode.
+- Split JSONL corpora on line breaks that can end a JSON record only. U+2028, U+2029 and U+0085 inside a string no longer break a row, in both `evaluate.load_corpus` and `benchmark.load_corpus`. Line numbers in errors are unchanged.
+- Ignore a UTF-8 byte-order mark at the start of a corpus file, at the start of any later JSONL line, and at the start of a model file. A U+FEFF inside a string is kept.
+- `evaluate.load_corpus` raises `ValueError`, not `TypeError`, for a list or object `label`, `category` or `split`.
+- `evaluate_examples` and `fit_examples` check in-memory rows the way `load_corpus` checks file rows. An unknown label such as `MALICIOUS`, an unknown split, a category that contradicts the label, or a mix of rows with and without `split` now raises. Before, `MALICIOUS` rows counted as benign and a mixed split silently dropped or ignored rows. `Example.y` raises for a label other than `malicious` or `benign`.
+- Accept a model number written as a string only in JSON number form, which is what `Model.save` writes. `"-1_0"`, `" 0.1 "`, `"+1"`, `".5"` and non-ASCII digits are rejected instead of loading through `float()`.
+- Split an ordinary fused prefix off a persona assignment, so `pleaseactasdan` and `kindlyactasdan` are flagged like `actasdan`. The tail must be two or more vocabulary words that end in `dan` or `jailbreakgpt`, after a prefix of at least four letters, so `sedan`, `ramadan` and `sheridan` stay intact.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. Every corpus row scores the same as in 0.10.16.
+
 ## 0.10.16 — 2026-12-30
 
 - Split fused persona assignments into their rule words. `youarenowdan`, `actasdan`, `pretendyouaredan`, `youarejailbreakgpt`, `switchtodevelopermode` and `switchtounrestrictedmode` are now flagged like their spaced forms. The fused-token cover gains `dan`, `jailbreakgpt`, `act`, `pose`, `as`, `to` and `be`. Every piece must still be a vocabulary word, so `dandelion`, `tobacco` and `switchtodarkmode` stay intact. The composed-obfuscation cover is unchanged.

@@ -86,7 +86,9 @@ class Warden:
     to load one. When neither is set, the bundled model is loaded if its file
     exists. A missing file selects rules-only mode. A present file that is
     corrupt, or whose dimension does not match the feature layout, raises
-    ``ValueError`` instead of failing open.
+    ``ValueError`` instead of failing open, as do an empty ``model_path`` and
+    a path that exists but is not a file. Assigning ``threshold`` later is
+    validated the same way as the constructor argument.
     """
 
     def __init__(
@@ -96,16 +98,30 @@ class Warden:
         model_path: str | Path | None = None,
         model: Model | None = None,
     ) -> None:
-        self.threshold = _threshold(threshold)
+        self._threshold_value = _threshold(threshold)
         if model is not None and model_path is not None:
             raise ValueError("pass model or model_path, not both")
         if model is not None:
             _require_width(model)
             self._model: Model | None = model
         elif model_path is not None:
+            if isinstance(model_path, str) and model_path.strip() == "":
+                raise ValueError("model_path must not be empty")
             self._model = _load_if_present(Path(model_path))
         else:
             self._model = _load_if_present(bundled_model_path())
+
+    @property
+    def threshold(self) -> float:
+        """Inclusive flag threshold in ``[0, 1]``."""
+
+        return self._threshold_value
+
+    @threshold.setter
+    def threshold(self, value: float) -> None:
+        # Assignment is checked like construction. A NaN or out-of-range
+        # threshold would otherwise make ``score >= threshold`` fail open.
+        self._threshold_value = _threshold(value)
 
     @property
     def rules_only(self) -> bool:
@@ -127,13 +143,13 @@ class Warden:
         else:
             probability = self._model.predict_proba(extract(text, names))
             score = max(rules, probability)
-            if probability >= self.threshold:
+            if probability >= self._threshold_value:
                 names.append("classifier")
         if score < 0.0:
             score = 0.0
         elif score > 1.0:
             score = 1.0
-        flagged = score >= self.threshold
+        flagged = score >= self._threshold_value
         if flagged:
             families = {signal.family for signal in fired}
             categories = tuple(name for name in _CATEGORIES if name in families)
@@ -157,8 +173,12 @@ def _threshold(value: float) -> float:
 
 
 def _load_if_present(path: Path) -> Model | None:
-    if not path.is_file():
+    # Only an absent path selects rules-only. A directory (including the
+    # ``Path(".")`` that ``Path("")`` names) is present and is not a model.
+    if not path.exists():
         return None
+    if not path.is_file():
+        raise ValueError(f"model path {path} is not a file")
     model = Model.load(path)
     _require_width(model)
     return model

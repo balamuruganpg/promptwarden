@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,10 @@ DEFAULT_EPOCHS = 400
 DEFAULT_L2 = 0.01
 FORMAT = "promptwarden-model-v1"
 _LOGIT_CLIP = 30.0
+# Model numbers stored as strings must use the JSON number grammar that
+# ``save`` writes with ``.17g``. ``float()`` alone also accepts ``1_0``,
+# surrounding whitespace, ``+1``, ``.5`` and non-ASCII digits.
+_JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 
 
 @dataclass(frozen=True)
@@ -90,7 +95,8 @@ class Model:
 
         source = Path(path)
         try:
-            raw = json.loads(source.read_text(encoding="utf-8"))
+            # A leading byte-order mark is outside the JSON value; drop it.
+            raw = json.loads(source.read_text(encoding="utf-8").lstrip("\ufeff"))
         except json.JSONDecodeError as exc:
             raise ValueError(f"model file {source} is not valid JSON") from exc
         if not isinstance(raw, dict):
@@ -237,10 +243,9 @@ def _require_list(raw: Mapping[str, object], key: str) -> list[object]:
 
 def _load_float(value: object) -> float:
     if isinstance(value, str):
-        try:
-            number = float(value)
-        except ValueError as exc:
-            raise ValueError("expected a finite number") from exc
+        if _JSON_NUMBER.fullmatch(value) is None:
+            raise ValueError("expected a finite number")
+        number = float(value)
     elif isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("expected a finite number")
     else:

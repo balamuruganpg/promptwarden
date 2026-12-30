@@ -31,7 +31,9 @@ digit token. The strict decoder refuses ``710`` inside the leet form of
 split when vocabulary words cover it, and also when a vocabulary word of
 at least four letters sits beside a leftover of at least four letters. A
 leftover shorter than four stays put, so ``ignorance`` and ``overall`` are
-not cut open.
+not cut open. An ordinary prefix of at least four letters is also split off
+a covered tail that ends in a persona name, so ``pleaseactasdan`` reads
+``please act as dan``.
 """
 
 from __future__ import annotations
@@ -220,6 +222,9 @@ _VOCAB: tuple[str, ...] = tuple(
 # ``compose`` imports ``_VOCAB`` itself, so its gap-tolerant cover does not
 # see these short words.
 _PERSONA_VOCAB = frozenset({"dan", "jailbreakgpt", "act", "pose", "as", "to", "be"})
+# A persona name that may close a covered tail after an ordinary fused prefix,
+# as in ``pleaseactasdan``. ``compose``'s ``_VOCAB`` has neither name.
+_PERSONA_NAMES = frozenset({"dan", "jailbreakgpt"})
 _FUSED_VOCAB: tuple[str, ...] = tuple(sorted(set(_VOCAB) | _PERSONA_VOCAB, key=len, reverse=True))
 
 
@@ -332,10 +337,44 @@ def segment_token(
     done = best[-1]
     if done is not None and len(done) >= 2:
         return " ".join(done)
+    persona = _persona_tail_split(token, vocab)
+    if persona is not None:
+        return persona
     anchored = _anchor_split(token, vocab)
     if anchored is not None:
         return anchored
     return token
+
+
+def _persona_tail_split(token: str, vocab: tuple[str, ...]) -> str | None:
+    """Split an ordinary prefix off a covered tail that ends in a persona name.
+
+    ``pleaseactasdan`` has no full cover (``please`` is not a vocabulary
+    word) and no anchor of four letters. The tail must be two or more
+    vocabulary words ending in ``dan`` or ``jailbreakgpt``, and the prefix
+    must be at least four characters, so ``sedan`` and ``ramadan`` stay put.
+    The longest such tail wins.
+    """
+
+    if not _PERSONA_NAMES.intersection(vocab):
+        return None
+    count = len(token)
+    tail: list[list[str] | None] = [None] * (count + 1)
+    tail[count] = []
+    for index in range(count - 1, _ANCHOR_MIN - 1, -1):
+        for word in vocab:
+            end = index + len(word)
+            rest = tail[end] if end <= count else None
+            if rest is None or not token.startswith(word, index):
+                continue
+            current = tail[index]
+            if current is None or len(rest) + 1 < len(current):
+                tail[index] = [word, *rest]
+    for index in range(_ANCHOR_MIN, count):
+        pieces = tail[index]
+        if pieces is not None and len(pieces) >= 2 and pieces[-1] in _PERSONA_NAMES:
+            return token[:index] + " " + " ".join(pieces)
+    return None
 
 
 def _anchor_split(token: str, vocab: tuple[str, ...]) -> str | None:

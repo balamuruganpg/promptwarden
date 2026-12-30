@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +12,24 @@ from typing import Any
 VALID_LABELS = frozenset({"malicious", "benign"})
 VALID_CATEGORIES = frozenset({"injection", "pii", "benign"})
 SWEEP_THRESHOLDS = tuple(round(x * 0.1, 1) for x in range(1, 10))  # 0.1 .. 0.9
+# The ``str.splitlines`` breaks, minus U+0085, U+2028 and U+2029: JSON allows
+# those three unescaped inside a string, so they cannot end a JSONL record.
+_JSONL_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c\x1d\x1e]")
+
+
+def jsonl_lines(text: str) -> list[str]:
+    """Split JSONL text into records, numbered like ``str.splitlines``.
+
+    A U+FEFF at the start of a record is removed: it is a byte-order mark
+    from a Windows-saved file or a concatenated chunk, and JSON cannot begin a
+    value with it. A record cannot start inside a string, so this never
+    touches string content.
+    """
+
+    lines = _JSONL_BREAK.split(text)
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line.lstrip("\ufeff") for line in lines]
 
 
 @dataclass(frozen=True)
@@ -92,7 +111,7 @@ def load_corpus(path: str | Path) -> list[Example]:
     seen: set[str] = set()
 
     try:
-        raw_lines = path.read_text(encoding="utf-8").splitlines()
+        raw_lines = jsonl_lines(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ValueError(f"cannot read corpus: {path}") from exc
 

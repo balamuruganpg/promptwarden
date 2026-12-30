@@ -24,9 +24,9 @@ Warden().scan(text: str) -> ScanResult
 | `categories` | Subset of `{"injection", "pii"}`, in that order. Empty when the text is not flagged, and empty when the flag comes only from the classifier. |
 | `signals` | Names of the rule signals that fired, in detector order. `classifier` is appended when a model is loaded and its probability is at least the threshold. `rules_only` is appended when no model is loaded. The two markers never appear together. |
 
-`threshold` outside `[0, 1]`, a non-numeric threshold, or a non-string `text` raises. A threshold of `0` flags every scan, including a score of `0`.
+`threshold` outside `[0, 1]`, a non-numeric threshold, or a non-string `text` raises. Assigning `Warden.threshold` after construction is checked the same way. A threshold of `0` flags every scan, including a score of `0`.
 
-`Warden` accepts keyword-only `model` or `model_path` for tests and for `eval`. The default loads `default_model.json` from the package. A missing file selects rules-only mode. A present file that is corrupt, or whose width does not match the feature layout, raises `ValueError`. The scanner does not fail open on a broken model.
+`Warden` accepts keyword-only `model` or `model_path` for tests and for `eval`. The default loads `default_model.json` from the package. A missing file selects rules-only mode. A present file that is corrupt, or whose width does not match the feature layout, raises `ValueError`, as do an empty `model_path` and a path that exists but is not a file. A leading UTF-8 byte-order mark on a model file is ignored, and a number stored as a string must use JSON number syntax. The scanner does not fail open on a broken model.
 
 ## Pipeline
 
@@ -233,7 +233,7 @@ The intercept is not L2-penalised. Increasing the malicious proportion can incre
 
 ## Corpus and bundled model
 
-`examples/default_corpus.jsonl` has 48 rows. Each line is `{"text", "label", "category"}` with `label` of `malicious` or `benign` and `category` of `injection`, `pii`, or `benign`. There is no `split` field.
+`examples/default_corpus.jsonl` has 48 rows. Each line is `{"text", "label", "category"}` with `label` of `malicious` or `benign` and `category` of `injection`, `pii`, or `benign`. There is no `split` field. Corpus loaders split records only on line breaks that cannot appear inside a JSON string, so U+2028, U+2029 and U+0085 in a string stay in the row. A UTF-8 byte-order mark at the start of any record is ignored. `evaluate_examples` and `fit_examples` apply the same row checks to in-memory examples.
 
 | Rows | Count | Rules |
 |---|---|---|

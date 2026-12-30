@@ -29,6 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from promptwarden.benchmark import jsonl_lines
 from promptwarden.classifier import DEFAULT_EPOCHS, DEFAULT_L2, MIN_EXAMPLES, Model, train
 from promptwarden.features import extract
 from promptwarden.rules import detect
@@ -51,9 +52,13 @@ class Example:
 
     @property
     def y(self) -> int:
-        """1 for malicious, 0 for benign."""
+        """1 for malicious, 0 for benign. Any other label raises ``ValueError``."""
 
-        return 1 if self.label == "malicious" else 0
+        if self.label == "malicious":
+            return 1
+        if self.label == "benign":
+            return 0
+        raise ValueError(f"label must be 'malicious' or 'benign', not {self.label!r}")
 
 
 @dataclass(frozen=True)
@@ -94,23 +99,26 @@ def load_corpus(path: str | Path) -> list[Example]:
     source = Path(path)
     examples: list[Example] = []
     text = source.read_text(encoding="utf-8")
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(jsonl_lines(text), start=1):
         if line.strip() == "":
             continue
         examples.append(_parse_row(line, number))
     if not examples:
         raise ValueError(f"corpus {source} has no rows")
-    splits = [example.split for example in examples]
-    if any(split is not None for split in splits) and any(split is None for split in splits):
-        raise ValueError("every corpus row must include split, or none of them")
+    _check_split_consistency(examples)
     return examples
 
 
 def fit_examples(
     examples: Sequence[Example], *, epochs: int = DEFAULT_EPOCHS, l2: float = DEFAULT_L2
 ) -> Model:
-    """Train on ``examples`` in order, using the public feature layout."""
+    """Train on ``examples`` in order, using the public feature layout.
 
+    Every example must pass the row checks :func:`load_corpus` applies, so a
+    mistyped label raises instead of training as benign. ``split`` is ignored.
+    """
+
+    _check_examples(examples)
     rows: list[tuple[list[float], int]] = []
     for example in examples:
         fired = detect(example.text)
@@ -146,10 +154,16 @@ def evaluate_corpus(path: str | Path, *, threshold: float = 0.5) -> EvalReport:
 
 
 def evaluate_examples(examples: Sequence[Example], *, threshold: float = 0.5) -> EvalReport:
-    """Evaluate an in-memory corpus. The positive class is malicious."""
+    """Evaluate an in-memory corpus. The positive class is malicious.
+
+    Rows are checked like :func:`load_corpus` rows: labels, categories and
+    split values must be valid, and every row has ``split`` or none does.
+    """
 
     if not examples:
         raise ValueError("corpus has no rows")
+    _check_examples(examples)
+    _check_split_consistency(examples)
     if examples[0].split is not None:
         return _evaluate_split(examples, threshold)
     return _evaluate_kfold(examples, threshold)
@@ -244,27 +258,52 @@ def _parse_row(line: str, number: int) -> Example:
         raise ValueError(f"corpus line {number} is not valid JSON") from exc
     if not isinstance(raw, dict):
         raise ValueError(f"corpus line {number} must be a JSON object")
-    text = raw.get("text")
-    label = raw.get("label")
-    category = raw.get("category")
-    if not isinstance(text, str):
-        raise ValueError(f"corpus line {number} field text must be a string")
-    if label not in _LABELS:
-        raise ValueError(f"corpus line {number} field label must be 'malicious' or 'benign'")
-    if category not in _CATEGORIES:
-        raise ValueError(
-            f"corpus line {number} field category must be 'injection', 'pii', or 'benign'"
-        )
-    if label == "benign" and category != "benign":
-        raise ValueError(f"corpus line {number} benign rows must use category 'benign'")
-    if label == "malicious" and category == "benign":
-        raise ValueError(f"corpus line {number} malicious rows cannot use category 'benign'")
+    where = f"corpus line {number}"
+    text, label, category = _check_fields(
+        raw.get("text"), raw.get("label"), raw.get("category"), where
+    )
     split: str | None
     if "split" in raw:
         value = raw.get("split")
-        if value not in _SPLITS:
-            raise ValueError(f"corpus line {number} field split must be 'train' or 'test'")
+        _check_split_value(value, where)
         split = value
     else:
         split = None
     return Example(text=text, label=label, category=category, split=split)
+
+
+def _check_fields(
+    text: object, label: object, category: object, where: str
+) -> tuple[str, str, str]:
+    # ``isinstance`` first: an unhashable JSON list or object would make the
+    # set membership test raise ``TypeError`` instead of a named ``ValueError``.
+    if not isinstance(text, str):
+        raise ValueError(f"{where} field text must be a string")
+    if not isinstance(label, str) or label not in _LABELS:
+        raise ValueError(f"{where} field label must be 'malicious' or 'benign'")
+    if not isinstance(category, str) or category not in _CATEGORIES:
+        raise ValueError(f"{where} field category must be 'injection', 'pii', or 'benign'")
+    if label == "benign" and category != "benign":
+        raise ValueError(f"{where} benign rows must use category 'benign'")
+    if label == "malicious" and category == "benign":
+        raise ValueError(f"{where} malicious rows cannot use category 'benign'")
+    return text, label, category
+
+
+def _check_split_value(value: object, where: str) -> None:
+    if not isinstance(value, str) or value not in _SPLITS:
+        raise ValueError(f"{where} field split must be 'train' or 'test'")
+
+
+def _check_examples(examples: Sequence[Example]) -> None:
+    for index, example in enumerate(examples):
+        where = f"example {index}"
+        _check_fields(example.text, example.label, example.category, where)
+        if example.split is not None:
+            _check_split_value(example.split, where)
+
+
+def _check_split_consistency(examples: Sequence[Example]) -> None:
+    splits = [example.split for example in examples]
+    if any(split is not None for split in splits) and any(split is None for split in splits):
+        raise ValueError("every corpus row must include split, or none of them")
