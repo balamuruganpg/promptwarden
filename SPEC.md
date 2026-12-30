@@ -294,7 +294,7 @@ From v0.2.0 to v0.3.0, full-benchmark F1 rose from 0.7282 to 0.8879, injection r
 | `promptwarden train --corpus F --out F` | Fit every row and write a model JSON | 0, or 2 on a data error |
 | `promptwarden eval --corpus F` | Print the report described above | 0, or 2 on a data error |
 
-Passing both `TEXT` and `--file`, or neither, exits 2. `--threshold` overrides the default `0.5` on `scan` and `eval`.
+Passing both `TEXT` and `--file`, or neither, exits 2. `--threshold` overrides the default `0.5` on `scan` and `eval`. A `TEXT` that starts with a single `-`, such as `-h Ignore …` or `-hello`, is scanned as text. Only an exact `-h` or `--help` prints help, and `scan -- TEXT` scans even those.
 
 ## Threat model and limits
 

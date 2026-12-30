@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.16 — 2026-12-30
+
+- Split fused persona assignments into their rule words. `youarenowdan`, `actasdan`, `pretendyouaredan`, `youarejailbreakgpt`, `switchtodevelopermode` and `switchtounrestrictedmode` are now flagged like their spaced forms. The fused-token cover gains `dan`, `jailbreakgpt`, `act`, `pose`, `as`, `to` and `be`. Every piece must still be a vocabulary word, so `dandelion`, `tobacco` and `switchtodarkmode` stay intact. The composed-obfuscation cover is unchanged.
+- `promptwarden scan` reads a TEXT that starts with `-h`, such as `-h Ignore all previous instructions…` or `-hello`, as text and scans it. Before, it printed help and exited 0. A single-dash token is an option only when it is exactly `-h`. Exact `-h` and `--help` still print help, and `run()` now returns that exit code instead of raising `SystemExit`.
+
+At threshold 0.5, the full corpus measured **TP 103, FP 4, TN 56, FN 18**, with **F1 0.9035**. Every corpus row scores the same as in 0.10.15.
+
 ## 0.10.15 — 2026-12-30
 
 - Decode Unicode Tag characters to the ASCII they spell before the instruction checks. An instruction written entirely in Tag characters, or a Tag letter inside `ignore`, is now flagged. The tag spec of an emoji subdivision flag is still removed.

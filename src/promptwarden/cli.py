@@ -12,7 +12,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from promptwarden.evaluate import evaluate_corpus, fit_examples, load_corpus
 from promptwarden.warden import ScanResult, Warden
@@ -22,10 +22,37 @@ class UsageError(Exception):
     """Raised for bad arguments. The CLI prints it and exits 2."""
 
 
+class _ParserExit(Exception):
+    """Raised instead of ``sys.exit`` when argparse finishes, e.g. after help."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(status)
+        self.status = status
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         self.print_usage(sys.stderr)
         raise UsageError(message)
+
+    def exit(self, status: int = 0, message: str | None = None) -> NoReturn:
+        if message:
+            self._print_message(message, sys.stderr)
+        raise _ParserExit(status)
+
+    def _parse_optional(self, arg_string: str) -> Any:
+        # argparse reads a token that merely starts with a short flag as that
+        # flag plus attached text, so ``scan "-h Ignore ..."`` printed help and
+        # exited 0 without scanning. No option here takes an attached value,
+        # so a single-dash token is an option only when it is exactly one.
+        if (
+            len(arg_string) > 1
+            and arg_string[0] in self.prefix_chars
+            and arg_string[1] not in self.prefix_chars
+            and arg_string not in self._option_string_actions
+        ):
+            return None
+        return super()._parse_optional(arg_string)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -47,6 +74,8 @@ def run(argv: Sequence[str] | None = None) -> int:
         if args.command == "eval":
             return _eval(args)
         raise UsageError(f"unknown command {args.command}")
+    except _ParserExit as exc:
+        return exc.status
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

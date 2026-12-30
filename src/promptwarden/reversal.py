@@ -211,6 +211,16 @@ _VOCAB: tuple[str, ...] = tuple(
         reverse=True,
     )
 )
+# Role-hijack tokens named by ``rules._ROLE`` that ``_VOCAB`` lacks. Without
+# them ``youarenowdan`` or ``switchtodevelopermode`` has no full cover, and
+# the short leftovers (``dan``, ``to``, ``as``) block the anchor split. They
+# join the default cover: every piece must still be a vocabulary word. Only
+# ``pose`` and ``jailbreakgpt`` are long enough to anchor ``_anchor_split``,
+# and its four-letter leftover guard still applies to them.
+# ``compose`` imports ``_VOCAB`` itself, so its gap-tolerant cover does not
+# see these short words.
+_PERSONA_VOCAB = frozenset({"dan", "jailbreakgpt", "act", "pose", "as", "to", "be"})
+_FUSED_VOCAB: tuple[str, ...] = tuple(sorted(set(_VOCAB) | _PERSONA_VOCAB, key=len, reverse=True))
 
 
 def _word_spans(text: str) -> Iterator[tuple[int, int]]:
@@ -383,7 +393,7 @@ def segment_fused(
     the dynamic program.
     """
 
-    words = _VOCAB if vocab is None else vocab
+    words = _FUSED_VOCAB if vocab is None else vocab
 
     def split(match: re.Match[str]) -> str:
         return segment_token(match.group(0), words, max_len=max_len)
