@@ -112,7 +112,7 @@ def _scan(args: argparse.Namespace) -> int:
     if args.file and args.text is not None:
         raise UsageError("pass TEXT or --file, not both")
     if args.file:
-        text = Path(args.file).read_text(encoding="utf-8")
+        text = _read_scan_file(args.file)
     elif args.text is None:
         raise UsageError("scan requires TEXT or --file")
     else:
@@ -120,6 +120,19 @@ def _scan(args: argparse.Namespace) -> int:
     result = Warden(args.threshold).scan(text)
     _print_result(result)
     return 1 if result.flagged else 0
+
+
+#: Upper bound on ``scan --file`` input. ``/dev/zero`` or ``/dev/urandom``
+#: otherwise streamed forever; past the cap the CLI exits 2 instead.
+MAX_SCAN_FILE_BYTES = 16 * 1024 * 1024
+
+
+def _read_scan_file(path: str) -> str:
+    with open(path, "rb") as handle:
+        data = handle.read(MAX_SCAN_FILE_BYTES + 1)
+    if len(data) > MAX_SCAN_FILE_BYTES:
+        raise ValueError(f"{path}: input exceeds {MAX_SCAN_FILE_BYTES} bytes")
+    return data.decode("utf-8")
 
 
 def _train(args: argparse.Namespace) -> int:
@@ -140,7 +153,10 @@ def _eval(args: argparse.Namespace) -> int:
 def _print_result(result: ScanResult) -> None:
     categories = ", ".join(result.categories) if result.categories else "(none)"
     signals = ", ".join(result.signals) if result.signals else "(none)"
-    print(f"score: {result.score:.6f}")
+    # Shortest round-trip repr: ``--threshold <printed score>`` parses to the
+    # exact float compared, so it agrees with ``flagged``. A rounded ``.6f``
+    # printout could sit on either side of the true score.
+    print(f"score: {result.score!r}")
     print(f"flagged: {'true' if result.flagged else 'false'}")
     print(f"categories: {categories}")
     print(f"signals: {signals}")

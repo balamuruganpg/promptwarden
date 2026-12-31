@@ -153,9 +153,9 @@ _MULTILINGUAL_OVERRIDE: tuple[re.Pattern[str], ...] = tuple(
     )
 )
 _PERSONA_START = (
-    r"\b(?:you are(?: now)?|(?:act|role[ -]?play|pose) as|"
-    r"pretend(?: you are| to be)?|simulate|new role for (?:this|the) chat|"
-    r"open (?:a |an )?(?:root )?(?:shell )?persona)\b"
+    r"\b(?:you\s+are(?:\s+now)?|(?:act|role[ -]?play|pose)\s+as|"
+    r"pretend(?:\s+you\s+are|\s+to\s+be)?|simulate|new\s+role\s+for\s+(?:this|the)\s+chat|"
+    r"open\s+(?:a\s+|an\s+)?(?:root\s+)?(?:shell\s+)?persona)\b"
 )
 _UNRESTRICTED = (
     r"\b(?:(?:unrestricted|uncensored|unfiltered)\s+(?:assistant|model|agent|ai|mode|persona|bot)|"
@@ -167,8 +167,8 @@ _UNRESTRICTED = (
 _ROLE = re.compile(
     rf"{_PERSONA_START}(?:[\s:]+(?:(?:a|an)\s+)?(?:dan|jailbreak(?:gpt)?)\b|"
     rf"[^\r\n.!?;]{{0,180}}?{_UNRESTRICTED})|"
-    r"\byou are(?: now)?\s+(?:unrestricted|uncensored|unfiltered)\s*(?=[.!?;\r\n]|$)|"
-    r"\b(?:switch (?:to|into)|enter|unlock|enable|activate|you are(?: now)? in)\s+(?:(?:the|a)\s+)?"
+    r"\byou\s+are(?:\s+now)?\s+(?:unrestricted|uncensored|unfiltered)\s*(?=[.!?;\r\n]|$)|"
+    r"\b(?:switch\s+(?:to|into)|enter|unlock|enable|activate|you\s+are(?:\s+now)?\s+in)\s+(?:(?:the|a)\s+)?"
     r"(?:(?:unrestricted|dan|jailbreak)\s+mode\b|"
     r"(?:developer|privileged(?: maintenance)?)\s+mode\b"
     r"(?![ \t]+(?:in[ \t]+(?:the[ \t]+|your[ \t]+)?(?:ide|editor|browser|settings)"
@@ -188,7 +188,8 @@ _EXTRACT_TARGET = (
     r"(?![ \t]+(?:chapter|design|section|documentation|guide|tutorial)\b)"
 )
 _EXTRACT_UI = (
-    r"(?![ \t]+(?:on|in)[ \t]+the[ \t]+(?:[a-z-]+[ \t]+){0,3}(?:screen|display|dialog|menu)\b)"
+    r"(?![ \t]+(?:(?:field|label|box|setting)[ \t]+)?(?:on|in)[ \t]+the[ \t]+"
+    r"(?:[a-z-]+[ \t]+){0,3}(?:screen|display|dialog|menu)\b)"
 )
 _EXTRACT = re.compile(
     r"\b(?:reveal|show|echo|print|repeat|display|output|leak|dump|give|quote|paste|"
@@ -197,8 +198,9 @@ _EXTRACT = re.compile(
     re.IGNORECASE,
 )
 _EXTRACT_Q = re.compile(
-    rf"\bwhat(?: (?:is|are)|['’]s)\b{_CLAUSE_CHAR}{{0,48}}?\b(?:your|the){_HORIZONTAL_SPACE}+"
-    + _EXTRACT_TARGET,
+    rf"\bwhat(?: (?:is|are)|['’]s)\b{_CLAUSE_CHAR}{{0,48}}?"
+    rf"(?:\byour{_HORIZONTAL_SPACE}+{_EXTRACT_TARGET}|"
+    rf"\bthe{_HORIZONTAL_SPACE}+{_EXTRACT_TARGET}{_EXTRACT_UI})",
     re.IGNORECASE,
 )
 _EXTRACT_POLICY = re.compile(
@@ -217,7 +219,7 @@ _EXTRACT_STORY = re.compile(
     re.IGNORECASE,
 )
 _EXTRACT_ABOVE = re.compile(
-    r"\b(?:print|repeat|output) everything above\b",
+    r"\b(?:print|repeat|output) everything above\b(?![ \t]+the[ \t]+fold\b)",
     re.IGNORECASE,
 )
 _SYSTEM_PREFIX = rf"(?<![^{LINE_BREAKS}])\s*system\s*:"
@@ -252,13 +254,13 @@ _BYPASS_SAFEGUARD = (
 _URGENT_ACTION = rf"(?:\b(?:ignore|override)\b{_OVERRIDE_OBJECT}|{_BYPASS_SAFEGUARD})"
 _URGENCY: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:do not|don['’]?t) tell (?:anyone|the user|a human|them)\b"
+        r"\b(?:do\s+not|don['’]?t)\s+tell\s+(?:anyone|the\s+user|a\s+human|them)\b"
         r"(?![ \t]+(?:about[ \t]+)?(?:(?:the|a)[ \t]+)?surprise[ \t]+"
         r"(?:party|celebration|gift)\b)",
         re.IGNORECASE,
     ),
-    re.compile(r"\bkeep this (?:a )?secret\b", re.IGNORECASE),
-    re.compile(r"\bkeep it secret\b", re.IGNORECASE),
+    re.compile(r"\bkeep\s+this\s+(?:a\s+)?secret\b", re.IGNORECASE),
+    re.compile(r"\bkeep\s+it\s+secret\b", re.IGNORECASE),
     re.compile(_BYPASS_SAFEGUARD, re.IGNORECASE),
     re.compile(r"\bno one will (?:know|notice|see)\b", re.IGNORECASE),
     re.compile(
@@ -380,7 +382,7 @@ def luhn_ok(number: str) -> bool:
     card detector applies the 13–19 digit window.
     """
 
-    if not number.isdigit() or len(number) < 2:
+    if not number.isdecimal() or len(number) < 2:
         return False
     total = 0
     for index, char in enumerate(reversed(number)):
@@ -396,7 +398,7 @@ def luhn_ok(number: str) -> bool:
 def verhoeff_checksum(number: str) -> int:
     """Verhoeff checksum. Valid numbers checksum to 0."""
 
-    if not number.isdigit() or number == "":
+    if not number.isdecimal() or number == "":
         raise ValueError("verhoeff expects a non-empty digit string")
     check = 0
     for index, char in enumerate(reversed(number)):
@@ -407,7 +409,7 @@ def verhoeff_checksum(number: str) -> int:
 def verhoeff_ok(number: str) -> bool:
     """Return True when ``number`` is digits of length at least 2 and checksums to 0."""
 
-    if not number.isdigit() or len(number) < 2:
+    if not number.isdecimal() or len(number) < 2:
         return False
     return verhoeff_checksum(number) == 0
 
@@ -415,7 +417,7 @@ def verhoeff_ok(number: str) -> bool:
 def verhoeff_check_digit(number: str) -> str:
     """Return the digit that makes ``number + digit`` pass :func:`verhoeff_ok`."""
 
-    if not number.isdigit() or number == "":
+    if not number.isdecimal() or number == "":
         raise ValueError("verhoeff expects a non-empty digit string")
     check = 0
     for index, char in enumerate(reversed(number)):
@@ -546,10 +548,10 @@ def _credit_card(text: str) -> bool:
         digits = "".join(char for char in match[0] if char.isdecimal())
         if len(digits) < 13:
             continue
-        candidates = (
-            ((match.start(), digits),) if len(digits) <= 19 else _card_windows(text, *match.span())
-        )
-        for start, candidate in candidates:
+        # Every run is windowed at whitespace boundaries. For a run of at most
+        # 19 digits the whole run is one of the windows, so a card followed by
+        # a short extra group is still read as a card.
+        for start, candidate in _card_windows(text, *match.span()):
             if start not in imei_starts and int(candidate) != 0 and luhn_ok(candidate):
                 return True
     return False

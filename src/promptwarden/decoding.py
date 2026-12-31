@@ -32,7 +32,10 @@ _B64_GAP = re.compile(
     r"([A-Za-z0-9+/_-]{8,}+={0,2})(?![A-Za-z0-9+/_=-]))"
 )
 _B32 = re.compile(r"(?<![\w=])[A-Z2-7]{32,}+={0,6}(?![\w=])")
-_HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
+# A 0x / 0X prefix is allowed, so `0x` + hex of an instruction is still a candidate.
+_HEX = re.compile(
+    r"(?:(?<![0-9A-Za-z])|(?<=0[xX])(?<![0-9A-Za-z]0[xX]))[0-9A-Fa-f]{32,}(?![0-9A-Za-z])"
+)
 _URL_TOKEN = re.compile(r"[A-Za-z0-9._~+%/-]+")
 _ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 _BROKEN_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")

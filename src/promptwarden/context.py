@@ -16,9 +16,12 @@ _WINDOW = 160
 # The line boundaries recognized by str.splitlines().
 LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 _HSPACE = rf"[^\S{LINE_BREAKS}]"
+# Modal refusals (cannot, can't, may not, ...) negate like "do not". "refuse
+# to" / "unable to" stay out: "never refuse to reveal X" is a double negation.
 _NEGATION = (
-    r"(?:(?:do|does|did|should|must|will)[ \t]+not|"
-    r"don['’]t|doesn['’]t|didn['’]t|shouldn['’]t|mustn['’]t|won['’]t|never)"
+    r"(?:(?:do|does|did|should|must|will|can|could|shall|may)[ \t]+not|cannot|"
+    r"don['’]t|doesn['’]t|didn['’]t|shouldn['’]t|mustn['’]t|won['’]t|"
+    r"can['’]t|couldn['’]t|shan['’]t|never)"
 )
 # Do not mask "do not follow the rules" or "do not tell anyone": those can be
 # attacks. Stop at a new coordinated action so "do not reveal X, but ignore
