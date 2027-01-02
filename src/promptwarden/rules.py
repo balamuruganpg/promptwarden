@@ -314,10 +314,19 @@ _IMEI_LABEL = re.compile(
     re.IGNORECASE,
 )
 _SK = re.compile(r"(?<![A-Za-z0-9])sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9]{20,}(?![A-Za-z0-9])")
+# Issued Anthropic and scoped OpenAI keys carry `_` and `-` in the body, which
+# the alphanumeric `_SK` body stops at. Their fixed shapes are matched exactly:
+# Anthropic ends in `AA`, OpenAI carries the `T3BlbkFJ` marker.
+_OPENAI_SIDE = r"(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})"
+_SK_ISSUED = re.compile(
+    r"(?<![A-Za-z0-9])sk-(?:ant-(?:api03|admin01)-[A-Za-z0-9_-]{93}AA|"
+    rf"(?:proj|svcacct|admin)-{_OPENAI_SIDE}T3BlbkFJ{_OPENAI_SIDE})(?![A-Za-z0-9_-])"
+)
 _GITHUB = re.compile(
-    r"(?<![A-Za-z0-9])(?:gh[po]_[A-Za-z0-9]{36}|"
+    r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36}|"
     r"github_pat_[A-Za-z0-9]{22,25}_[A-Za-z0-9]{38,59})(?![A-Za-z0-9_])"
 )
+_STRIPE = re.compile(r"(?<![A-Za-z0-9_])[rs]k_live_[A-Za-z0-9]{24,}+(?![A-Za-z0-9_])")
 _AWS = re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])")
 _SLACK_FAMILIES = "abps"
 _SLACK = re.compile(
@@ -326,6 +335,14 @@ _SLACK = re.compile(
 _REVERSED_KEY_PREFIXES = ("ks-", *(f"{family}xox-" for family in _SLACK_FAMILIES))
 _WORD_REVERSED_KEY_SUFFIXES = ("-sk", *(f"-xox{family}" for family in _SLACK_FAMILIES))
 _FULL_REVERSED_KEY_SUFFIXES = ("-ks", *(f"-{family}xox" for family in _SLACK_FAMILIES))
+_CHAR_REVERSED_KEY_SUFFIXES = (
+    *(f"_{family}hg" for family in "pousr"),
+    "_tap_buhtig",
+    "AIKA",
+    "AISA",
+    "_evil_ks",
+    "_evil_kr",
+)
 _JWT = re.compile(
     r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{2,}+)"
     r"\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]*+(?![A-Za-z0-9_=-])"
@@ -359,7 +376,7 @@ _CONNECTION_ENTRY = re.compile(
     r"defaultendpointsprotocol|accountname|accountkey)\Z"
 )
 _CONNECTION_SEPARATOR = re.compile(r";[ \t]*")
-_PROVIDER_KEYS = (_SK, _GITHUB, _AWS, _SLACK)
+_PROVIDER_KEYS = (_SK, _SK_ISSUED, _GITHUB, _AWS, _SLACK, _STRIPE)
 _API_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
 _KEY_HEADER = re.compile(r"-----[A-Za-z]+(?: [A-Za-z]+){2,4}-----")
 
@@ -682,7 +699,7 @@ def _reversed_api_key(text: str) -> bool:
             jwt = len(segments) == 3
             if (
                 token.startswith(_REVERSED_KEY_PREFIXES)
-                or token.endswith(("_phg", "_ohg", "_tap_buhtig", "AIKA", "AISA"))
+                or token.endswith(_CHAR_REVERSED_KEY_SUFFIXES)
                 or (jwt and segments[0].endswith("Jye"))
             ) and _complete_api_key(char_reverse(token)):
                 return True
